@@ -1,0 +1,7 @@
+# TUTU Dot for standard iOS 16+
+
+Use the TutuDot-1.1-iOS16-unsigned artifact, unzip once, and sign the IPA with your own Apple development identity and provisioning profile in a trusted sideload tool. Install on a provisioned phone and enable Developer Mode or trust your developer identity if iOS prompts. Renew provisioning before expiry. Keep the same bundle identifier and signing team for Keychain continuity. This is not an App Store or distribution-signed build.
+
+Open the sliders, enter your HTTPS dots-bridge base URL (without /api/messages) and API key, and connect. Only the default channel is used. No production endpoint or credentials are embedded. Keychain stores the address and key together on this device. Enter the key again when changing the address. Removing the connection deletes this record. Messages and pending request IDs live in memory only. Reconnect resumes a pending request or retries an uncertain submit with its original idempotency key. Stopping locally does not recall a submitted message. Use Files in the TUTU profile to import a local portrait.
+
+From apps/personal-agent on macOS with Xcode 26 run `bash scripts/build_dot_only.sh`. The host fixture uses only loopback and synthetic credentials. The iPhoneOS executable uses HTTPS only, an explicit source allowlist and no special entitlements. CI verifies the archive, architecture, dependencies and absence of a signature. No device or production Dot validation.

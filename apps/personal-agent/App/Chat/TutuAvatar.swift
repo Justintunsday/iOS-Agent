@@ -62,19 +62,21 @@ struct TutuAvatar: AvatarSurface {
     @State private var appeared = false
 
     var body: some View {
-        let live = state.animates(visible: visible && appeared && phase == .active, reduceMotion: reduced)
-        Group {
-            if let portrait = avatar.portrait {
-                GeometryReader { proxy in
-                    Image(uiImage: portrait).resizable().scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                }
-            } else if live {
-                TimelineView(.animation(minimumInterval: 1.0 / 12)) { tick in
-                    face(tick.date.timeIntervalSinceReferenceDate)
+        #if DOT_ONLY && targetEnvironment(simulator)
+        let staticMode = reduced || CommandLine.arguments.contains("--static-avatar")
+        #else
+        let staticMode = reduced
+        #endif
+        let live = state.animates(visible: visible && appeared && phase == .active, reduceMotion: staticMode)
+        // Keep a stable parent across static/live transitions. A Group forwards
+        // appearance callbacks to the changing child, feeding back into appeared.
+        ZStack {
+            if live {
+                TimelineView(.animation(minimumInterval: 1.0 / 15)) { tick in
+                    artwork(tick.date.timeIntervalSinceReferenceDate)
                 }
             } else {
-                face(0)
+                artwork(0)
             }
         }
         .clipShape(Circle())
@@ -94,6 +96,19 @@ struct TutuAvatar: AvatarSurface {
         .onDisappear { appeared = false }
     }
 
+    @ViewBuilder
+    private func artwork(_ time: Double) -> some View {
+        if let portrait = avatar.portrait {
+            GeometryReader { proxy in
+                Image(uiImage: portrait).resizable().scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .scaleEffect(1.045 + 0.04 * sin(time * 2.4))
+            }
+        } else {
+            face(time)
+        }
+    }
+
     private var statusIcon: String {
         switch state {
         case .offline: return "bolt.slash"
@@ -106,8 +121,8 @@ struct TutuAvatar: AvatarSurface {
 
     // A mint night sky and a small cream rabbit. Coordinates use a 100-point square.
     private func face(_ time: Double) -> some View {
-        let blink = time > 0 && time.truncatingRemainder(dividingBy: 4.7) < 0.16
-        let lift = sin(time * (state == .sending ? 6 : 2)) * 1.7
+        let blink = time > 0 && time.truncatingRemainder(dividingBy: 3.4) < 0.20
+        let lift = sin(time * (state == .sending ? 6 : 2.4)) * 4.2
         let look = state == .thinking ? sin(time * 2) * 4 : 0
         let cream = Color(red: 1, green: 0.96, blue: 0.84)
         let ink = Color(red: 0.15, green: 0.14, blue: 0.23)
@@ -118,8 +133,9 @@ struct TutuAvatar: AvatarSurface {
                                                startPoint: .zero, endPoint: CGPoint(x: 90, y: 95)))
             context.translateBy(x: 0, y: lift)
             for x in [CGFloat(27), 54] {
-                context.fill(Path(ellipseIn: CGRect(x: x, y: 9, width: 19, height: 49)), with: .color(cream))
-                context.fill(Path(ellipseIn: CGRect(x: x + 5, y: 16, width: 9, height: 28)), with: .color(.pink.opacity(0.34)))
+                let twitch: Double = x == 54 && time > 0 ? 9 * pow(max(0, sin(time * 3)), 6) : 0
+                context.fill(Path(ellipseIn: CGRect(x: x, y: 9 + twitch, width: 19, height: 49 - twitch)), with: .color(cream))
+                context.fill(Path(ellipseIn: CGRect(x: x + 5, y: 16 + twitch, width: 9, height: 28 - twitch)), with: .color(.pink.opacity(0.34)))
             }
             context.fill(Path(ellipseIn: CGRect(x: 12, y: 34, width: 76, height: 59)), with: .color(cream))
             for x in [CGFloat(32), 60] {

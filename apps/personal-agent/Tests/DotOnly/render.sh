@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+shots="$PWD/build/dot-render"
+mkdir -p "$shots"
+unzip -q build/dot-only/TutuDot-1.1-iOS16-unsigned.ipa -d "$out"
+app="$out/Payload/TutuDot.app"
+plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
+export SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
+flags=(-swift-version 6 -parse-as-library -sdk "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -O)
+xcrun swiftc "${flags[@]}" -module-name PersonalAgentContracts -emit-module \
+  -emit-module-path "$out/PersonalAgentContracts.swiftmodule" -emit-object Contracts/Tools/DotContracts.swift -o "$out/contracts.o"
+xcrun swiftc "${flags[@]}" -D DOT_ONLY -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
+  Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,DotApp}.swift \
+  App/Chat/{AvatarState,PlatformAppearance,TutuAvatar,TutuHeader}.swift -o "$app/TutuDot"
+codesign --force --sign - "$app"
+unset SDKROOT
+xcrun simctl list devices available -j > "$out/devices.json"
+device=$(python3 - "$out/devices.json" <<'PY'
+import json,sys
+print(max((runtime,d['udid']) for runtime,devices in json.load(open(sys.argv[1]))['devices'].items()
+          if 'iOS-26-' in runtime for d in devices if d['name']=='iPhone 17')[1])
+PY
+)
+xcrun simctl bootstatus "$device" -b
+xcrun simctl install "$device" "$app"
+xcrun simctl ui "$device" appearance light
+python3 -m venv "$out/venv"
+"$out/venv/bin/pip" install -q "Pillow<14"
+wait_for_home() {
+  for attempt in {1..15}; do
+    sleep 3
+    xcrun simctl io "$device" screenshot "$out/probe.png"
+    if "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$out" --probe; then
+      return
+    fi
+  done
+  echo "Home screen never rendered"
+  return 1
+}
+xcrun simctl launch "$device" com.personalagent.tutudot --empty-account
+wait_for_home
+for n in 1 2 3 4 5; do
+  xcrun simctl io "$device" screenshot "$shots/live$n.png"
+  sleep 0.35
+done
+xcrun simctl terminate "$device" com.personalagent.tutudot
+xcrun simctl launch "$device" com.personalagent.tutudot --empty-account --static-avatar
+wait_for_home
+for n in 1 2; do
+  xcrun simctl io "$device" screenshot "$shots/static$n.png"
+  sleep 0.7
+done
+"$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots"

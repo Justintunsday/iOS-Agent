@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+compile() {
+    local directory=$1
+    shift
+    mkdir -p "$directory"
+    xcrun swiftc -swift-version 6 "$@" -parse-as-library -module-name PersonalAgentContracts \
+        -emit-module -emit-module-path "$directory/PersonalAgentContracts.swiftmodule" \
+        -emit-object Contracts/Tools/DotContracts.swift -o "$directory/DotContracts.o"
+}
+sources=(Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/DotSession.swift)
+compile "$out/host"
+xcrun swiftc -swift-version 6 -parse-as-library -D DOT_FIXTURE -I "$out/host" "$out/host/DotContracts.o" \
+    "${sources[@]}" Tests/DotOnly/Smoke.swift -o "$out/test"
+python3 Tests/DotOnly/fixture.py "$out/test"
+
+flags=(-sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios16.0 -O)
+export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+compile "$out/ios" "${flags[@]}"
+app="$out/Payload/TutuDot.app"
+mkdir -p "$app" build/dot-only
+xcrun swiftc -swift-version 6 -parse-as-library "${flags[@]}" -D DOT_ONLY -D PERSONAL_AGENT_IOS26 \
+    -I "$out/ios" "$out/ios/DotContracts.o" "${sources[@]}" DotOnly/DotApp.swift \
+    App/Chat/{AvatarState,PlatformAppearance,TutuAvatar,TutuHeader}.swift \
+    -o "$app/TutuDot"
+python3 - "$app" <<'PY'
+import pathlib, plistlib, sys
+app = pathlib.Path(sys.argv[1])
+with (app/'Info.plist').open('wb') as f:
+    plistlib.dump(dict(CFBundleIdentifier='com.personalagent.tutudot', CFBundleName='TutuDot',
+        CFBundleDisplayName='TUTU Dot', CFBundleExecutable='TutuDot', CFBundlePackageType='APPL',
+        CFBundleVersion='2', CFBundleShortVersionString='1.1', CFBundleInfoDictionaryVersion='6.0',
+        CFBundleSupportedPlatforms=['iPhoneOS'], UIDeviceFamily=[1,2], MinimumOSVersion='16.0',
+        LSRequiresIPhoneOS=True, UILaunchScreen={}, UIApplicationSceneManifest={
+        'UIApplicationSupportsMultipleScenes':False}, NSLocalNetworkUsageDescription='连接你配置的局域网 Dot 服务。'), f)
+PY
+plutil -lint "$app/Info.plist"
+xcrun otool -L "$app/TutuDot" | tee "$out/deps"
+xcrun lipo "$app/TutuDot" -verify_arch arm64
+if grep -Ei 'libroot|substrate|ellekit|/var/jb|/private/preboot' "$out/deps" ||
+    strings "$app/TutuDot" | grep -Ei 'agentd|agent-execd|/var/jb|roothide|rootless|FlashExecutor' > "$out/blocked"; then
+    echo 'Unexpected privileged dependency'; exit 1
+fi
+if codesign -d "$app/TutuDot" 2>/dev/null; then codesign --remove-signature "$app/TutuDot"; fi
+if codesign -d "$app/TutuDot" 2>/dev/null; then exit 1; fi
+(cd "$out" && zip -qr TutuDot-1.1-iOS16-unsigned.ipa Payload)
+unzip -t "$out/TutuDot-1.1-iOS16-unsigned.ipa"
+cp "$out/TutuDot-1.1-iOS16-unsigned.ipa" build/dot-only/
