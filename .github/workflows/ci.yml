@@ -788,8 +788,8 @@ jobs:
           bash scripts/build_dot_only.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: TutuDot-1.2-iOS16-unsigned
-          path: apps/personal-agent/build/dot-only/TutuDot-1.2-iOS16-unsigned.ipa
+          name: TutuDot-1.3-iOS16-unsigned
+          path: apps/personal-agent/build/dot-only/TutuDot-1.3-iOS16-unsigned.ipa
           if-no-files-found: error
       - name: Measure live and static avatar on the Dot chat home screen
         working-directory: apps/personal-agent

@@ -118,7 +118,7 @@ def plane(r, n, width):
         yield acc
 
 
-def mesh(data):
+def mesh(data, with_normals=False):
     r = Cursor(data)
     check(r.take(8) in (b'ORBITM04', b'ORBITM05'))
     n, m = r.uint(), r.uint()
@@ -127,24 +127,86 @@ def mesh(data):
     check(len(data) == 44 + n*24 + m*2)
     xyz = [struct.unpack('<%df' % n, struct.pack('<%dI' % n, *plane(r, n, 4))) for _ in range(3)]
     check(all(math.isfinite(x) and abs(x) <= 2 for row in xyz for x in row))
-    r.take(n*12 + 16)  # additional attributes not interpreted
+    attributes = [list(plane(r, n, 4)) for _ in range(3)]
+    r.take(16)
     indices = list(plane(r, m, 2))
     check(max(indices) < n)
     r.done()
-    return list(zip(*xyz)), indices
+    points = list(zip(*xyz))
+    if not with_normals:
+        return points, indices
+    normals = []
+    for i, (u, v, w) in enumerate(zip(*attributes)):
+        x, y = struct.unpack('<ff', struct.pack('<II', u, v))
+        check(math.isfinite(x) and math.isfinite(y) and x*x+y*y < 1.001)
+        if data[:8] == b'ORBITM05':
+            # Inferred residual on the bit pattern of the positive unit-vector root.
+            root = math.sqrt(max(0, 1-x*x-y*y))
+            w = (w + struct.unpack('<I', struct.pack('<f', root))[0]) & 0xffffffff
+        z = struct.unpack('<f', struct.pack('<I', w))[0]
+        normals.append((x,y,z) if abs(x*x+y*y+z*z-1) < 0.001 else None)
+    missing = {i for i, value in enumerate(normals) if value is None}
+    check(len(missing) <= 8)
+    if missing:
+        sums = {i:[0.,0.,0.] for i in missing}
+        for j in range(0,len(indices),3):
+            tri = indices[j:j+3]
+            if missing.isdisjoint(tri):
+                continue
+            a,b,c = [points[k] for k in tri]
+            u,v = [[p[k]-a[k] for k in range(3)] for p in (b,c)]
+            for i in missing.intersection(tri):
+                for k in range(3):
+                    sums[i][k] += u[k-2]*v[k-1]-u[k-1]*v[k-2]
+        for i, value in sums.items():
+            length = math.sqrt(sum(x*x for x in value))
+            check(length > 1e-12)
+            normals[i] = tuple(x/length for x in value)
+    return points, indices, normals, sorted(missing)
 
 
-def anchors(data):
+def anchors(data, eye_counts=None):
     check(data[:8] == b'ORBFACE3' and struct.unpack_from('<II', data, 8) == (3, len(data)-80))
     check(digest(data[80:]) == data[16:80].decode() and len(data) >= 348)
-    pair = []
-    for i in (184, 266):
-        check(data[i] == 1)
-        values = struct.unpack_from('<3f', data, i+1)
-        check(all(math.isfinite(v) and abs(v) < 2 for v in values))
-        pair.append(values)
-    check(pair[0][0] < 0 < pair[1][0])
-    return pair
+    r = Cursor(data[80:])
+    count = r.uint()
+    check(0 < count <= 128)
+    records = {}
+    candidates = []
+    for _ in range(count):
+        key = r.take(64)
+        check(key not in records and all(c in b'0123456789abcdef' for c in key))
+        record = r.take(r.uint())
+        check(len(record) >= 196)
+        pair = []
+        for offset in (32, 114):
+            check(record[offset] == 1)
+            values = struct.unpack_from('<12f',record,offset+1)
+            check(all(math.isfinite(v) and abs(v) < 2 for v in values))
+            check(values[3:] == (1,0,0,0,1,0,0,0,1))
+            pair.append(values[:3])
+        check(pair[0][0] < 0 < pair[1][0])
+        records[key] = pair
+        if eye_counts is not None:
+            # A count followed by 22-byte part records. Match side and vertex
+            # count instead of assuming lexicographic hashes encode expressions.
+            parts = Cursor(record[196:])
+            n = parts.uint()
+            check(0 < n <= 8)
+            signature = []
+            for _ in range(n):
+                side, kind, vertices, *values = struct.unpack('<BBI4f', parts.take(22))
+                check(side < 2 and all(math.isfinite(v) for v in values))
+                signature.append((side,kind,vertices))
+            if signature == [(0,5,eye_counts[0]), (1,5,eye_counts[1])] and parts.take(4) == bytes([1,1,0,0]):
+                parts.done()
+                candidates.append(pair)
+    r.done()
+    if eye_counts is not None:
+        check(len(candidates) == 1)
+        return candidates[0]
+    # Preserve the 1.2 fit for --legacy.
+    return next(iter(records.values()))
 
 
 def picker(data):
@@ -179,7 +241,7 @@ def picker(data):
     return layout
 
 
-def convert(root, pink_bow):
+def convert(root, pink_bow, legacy=False):
     source = root/'OrbitResources'
     desc = json.loads(read(source/'descriptor.json', 128000))
     refs = read(source/'reference-characters.json', 256000)
@@ -189,14 +251,15 @@ def convert(root, pink_bow):
     check((appearance['shape'], appearance['eyes'], appearance['color']) == ('blossie','oval','white'))
     material = appearance['model']['materials']['body']
     check(material['surface'] == 'fur' and 0 <= material['roughness'] <= 1)
-    pair = anchors(files['fitted/balanced/blossie.orbitfaces'])
+    eye_counts = [len(mesh(files[f'meshes/balanced/eyes-oval-0-{i}.orbitmesh'])[0]) for i in range(2)]
+    pair = anchors(files['fitted/balanced/blossie.orbitfaces'], None if legacy else eye_counts)
     layers = []
 
     def add(name, role, x, y, scale):
-        vertices, indices = mesh(files['meshes/balanced/'+name+'.orbitmesh'])
+        vertices, indices, normals, repaired = mesh(files['meshes/balanced/'+name+'.orbitmesh'], True)
         check(0 < scale <= 2)
         points = [[round(x+a*scale, 6), round(y+b*scale, 6), round(c*scale, 6)] for a,b,c in vertices]
-        layers.append(dict(role=role, points=points, indices=indices))
+        layers.append(dict(role=role, points=points, indices=indices, normals=normals, repaired=repaired))
 
     add('blossie', 'body', 0, 0, 1)
     for i, (x,y,_) in enumerate(pair):
@@ -207,17 +270,27 @@ def convert(root, pink_bow):
     if pink_bow:
         (x,y,w),(u,v,s) = picker(read(root/'OrbitThumbnails/resources.orbitpack', 2 << 20))
         add('authored-accessories-bow-0-0', 'bow', 2*(u-x)/w, 2*(y-v)/w, s/w)
-    return dict(version=1, roughness=material['roughness'], layers=layers)
+    check(0 <= material['reflectance'] <= 1)
+    return dict(version=2, roughness=material['roughness'], reflectance=material['reflectance'],
+                anchors=pair, layers=layers)
 
 
 def encode(result):
     layers = result['layers']
     out = bytearray(struct.pack('<8sIf', b'TUTUM01\0', len(layers), result['roughness']))
+    live = result.get('version') == 2
+    if live:
+        out[:8] = b'TUTUM02\0'
+        out += struct.pack('<7f', result['reflectance'], *result['anchors'][0], *result['anchors'][1])
     for layer in layers:
         points, indices = layer['points'], layer['indices']
         out += struct.pack('<II', len(points), len(indices))
         for point in points:
             out += struct.pack('<3f', *point)
+        if live:
+            check(len(layer['normals']) == len(points))
+            for normal in layer['normals']:
+                out += struct.pack('<3f', *normal)
         out += struct.pack('<%dH' % len(indices), *indices)
     return out
 
@@ -227,7 +300,10 @@ if __name__ == '__main__':
     cli.add_argument('bundle', type=Path)
     cli.add_argument('output', type=Path)
     cli.add_argument('--pink-bow', action='store_true', help='explicit local styling, not a profile lookup')
+    cli.add_argument('--legacy', action='store_true', help='static 1.2 interchange')
     args = cli.parse_args()
-    result = convert(args.bundle, args.pink_bow)
+    result = convert(args.bundle, args.pink_bow, args.legacy)
+    if args.legacy:
+        result['version'] = 1
     with args.output.open('xb') as f:
         f.write(encode(result))
