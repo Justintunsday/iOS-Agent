@@ -125,7 +125,15 @@ public final class DotsBridgeHTTPClient: DotsBridgeClientProtocol, @unchecked Se
     }
 
     public func listResponseMessages(requestID: String, after: Int = 0, limit: Int = 100, apiKey: String) async throws -> [DotReceivedMessage] {
-        struct Wrapper: Codable { let messages: [DotReceivedMessage] }
+        struct Wrapper: Decodable {
+            let messages: [DotReceivedMessage]
+            enum CodingKeys: String, CodingKey { case messages, responses }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                messages = try c.decodeIfPresent([DotReceivedMessage].self, forKey: .messages)
+                    ?? c.decode([DotReceivedMessage].self, forKey: .responses)
+            }
+        }
         let encoded = try encodePathSegment(requestID, name: "request_id")
         let url = try buildURL(
             path: "/api/messages/\(encoded)/responses",

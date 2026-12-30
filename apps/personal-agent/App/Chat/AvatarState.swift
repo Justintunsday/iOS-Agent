@@ -3,7 +3,11 @@ enum AvatarState: String {
     case sending = "发送中"
     case thinking = "处理中"
     case speaking = "正在播报"
+    #if DOT_ONLY
+    case offline = "Dot 未连接"
+    #else
     case offline = "本地服务未连接"
+    #endif
 
     static func resolve(connected: Bool, sending: Bool, processing: Bool, speaking: Bool) -> Self {
         if !connected { return .offline }

@@ -772,3 +772,21 @@ jobs:
           path: stage/reports/
           if-no-files-found: error
           retention-days: 30
+
+  dot-only:
+    name: TUTU Dot-only • iOS 16+ unsigned IPA and loopback E2E
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run isolated bridge fixture and compile the sandboxed app
+        working-directory: apps/personal-agent
+        run: |
+          export DEVELOPER_DIR="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"
+          xcodebuild -version
+          bash scripts/build_dot_only.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TutuDot-iOS16-unsigned
+          path: apps/personal-agent/build/dot-only/TutuDot-iOS16-unsigned.ipa
+          if-no-files-found: error

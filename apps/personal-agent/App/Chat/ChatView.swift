@@ -408,28 +408,12 @@ struct ChatView: View {
 
                 Spacer(minLength: 0)
 
-                Button {
+                TutuHeader(avatar: avatar, avatarState: avatarState,
+                           visible: !showingProfile && !showingHistorySheet && !showingVoiceSheet &&
+                               !showingCamera && !showingPhotos && !showingFileImporter && activeApproval == nil) {
                     dismissAttachmentMenu()
                     showingProfile = true
-                } label: {
-                    VStack(spacing: -4) {
-                        TutuAvatar(avatar: avatar, state: avatarState, visible: !showingProfile &&
-                            !showingHistorySheet && !showingVoiceSheet && !showingCamera &&
-                            !showingPhotos && !showingFileImporter && activeApproval == nil)
-                            .frame(width: 46, height: 46)
-                        Text(avatar.name)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .floatingGlassCapsule(interactive: false)
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(AvatarPressStyle())
-                .accessibilityLabel("TUTU 资料")
-                .accessibilityValue(avatarState.rawValue)
-                .accessibilityIdentifier("chat.tutu.profile")
 
                 Spacer(minLength: 0)
 
