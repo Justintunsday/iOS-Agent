@@ -1,0 +1,22 @@
+Provenance & License Record — ios-control-bridge
+================================================
+
+Upstream repository: https://github.com/Justintunsday/ios-control-bridge
+Imported PR / branch: PR #2 (codex/offline-bridge-contracts)
+Imported commit SHA: 6e2440bfd7c2ea8b12368c8fa6e7fd8946f99aec
+Base main commit SHA: 518301528fd8bccac779ccf73c4e27bf623ab7fb
+
+Excluded PR / branch kept in upstream repository:
+- PR #3 (codex/bridgechat-markdown @ b588a3e2d93b23d340ef44fc990855749eed7ed0):
+  Standalone BridgeChat app excluded because PersonalAgent.app is the single
+  unified SwiftUI user entry point; BridgeChat's reusable Markdown AST/renderer
+  and iOS 26 Liquid Glass modifiers are already integrated into apps/personal-agent.
+- Branch codex/direct-ios-settings @ 9f825c2eca65d08663f174027c36a8c06555390e:
+  Unmerged exploratory branch without PR; PR #2 intentionally retains read-only
+  ABI probes and default-unavailable gating on unverified private APIs.
+
+Upstream license status at import:
+No standalone LICENSE file existed in Justintunsday/ios-control-bridge at commit
+6e2440bfd7c2ea8b12368c8fa6e7fd8946f99aec. Both repositories are owned by
+Justintunsday. Within Justintunsday/iOS-Agent, this module is distributed under
+the monorepo root MIT License (see ../LICENSE).

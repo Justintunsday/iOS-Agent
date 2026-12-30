@@ -1,0 +1,133 @@
+{
+  "schema": "ios-agent.release-manifest.v1",
+  "release_version": "0.1.0-alpha.1",
+  "release_tag": "v0.1.0-alpha.1",
+  "prerelease": true,
+  "device_verification_status": "UNVERIFIED_ON_DEVICE",
+  "device_verification_note": "Offline CI compilation, host tests, fixture tests, cross-module contract tests, and coordinated package verification only. No vPhone or physical iPhone tests were performed in this Alpha release.",
+  "architecture_targets": {
+    "rootless": {
+      "scheme": "rootless",
+      "debian_architecture": "iphoneos-arm64",
+      "prefix": "var/jb/",
+      "target_ios": "iOS 16.1+ (Dopamine Rootless compat baseline; iOS 16.1.1/20B101 legacy verified)",
+      "bundle_zip": "iOS-Agent-v0.1.0-alpha.1-Rootless-arm64.zip"
+    },
+    "roothide": {
+      "scheme": "roothide",
+      "debian_architecture": "iphoneos-arm64e",
+      "prefix": "",
+      "target_ios": "iOS 16.1+ / iOS 26.6.2 (RootHide primary target; iOS 26 runtime UNVERIFIED ON DEVICE)",
+      "bundle_zip": "iOS-Agent-v0.1.0-alpha.1-RootHide-arm64e.zip"
+    }
+  },
+  "modules": {
+    "personal-agent": {
+      "path": "apps/personal-agent",
+      "role": "Primary SwiftUI App entry point + agentd authoritative state/policy/conversation daemon + agent-execd restricted execution broker",
+      "package_id": "com.personalagent.ios",
+      "package_version": "0.7.1+iosagent0.1.0~alpha.1",
+      "upstream_predecessor_version": "0.7.0-ios26-native",
+      "source_repo": "Justintunsday/personal-agent-ios",
+      "source_pr": 1,
+      "source_branch": "codex/offline-bridge-contracts",
+      "source_commit": "4d556d8df1e2b86ced05724ad160f4acf0c6fc60",
+      "source_base_main": "a98911d0e8bdae78734a3c5057101a0e2610a73c",
+      "license_record": "LICENSES/personal-agent-ios.txt"
+    },
+    "control-api": {
+      "path": "modules/control-api",
+      "role": "System service Control API CLI (iosctl), native helpers, SpringBoard ElleKit bridge (icbridge.dylib), staged Siri tweaks, and iOS 26 ABI probe",
+      "package_id": "ios-control-bridge",
+      "package_version": "0.13.0+iosagent0.1.0~alpha.1",
+      "upstream_predecessor_version": "0.13.0",
+      "source_repo": "Justintunsday/ios-control-bridge",
+      "source_pr": 2,
+      "source_branch": "codex/offline-bridge-contracts",
+      "source_commit": "6e2440bfd7c2ea8b12368c8fa6e7fd8946f99aec",
+      "source_base_main": "518301528fd8bccac779ccf73c4e27bf623ab7fb",
+      "excluded_refs": [
+        {
+          "pr": 3,
+          "branch": "codex/bridgechat-markdown",
+          "commit": "b588a3e2d93b23d340ef44fc990855749eed7ed0",
+          "reason": "Standalone BridgeChat app conflicts with unified PersonalAgent SwiftUI entry; reusable Markdown AST/renderer and iOS 26 Liquid Glass modifiers are already integrated in apps/personal-agent."
+        },
+        {
+          "branch": "codex/direct-ios-settings",
+          "commit": "9f825c2eca65d08663f174027c36a8c06555390e",
+          "reason": "Unmerged exploratory branch without open PR; PR #2 intentionally retains default-unavailable gating and read-only ABI probes."
+        }
+      ],
+      "license_record": "LICENSES/ios-control-bridge.txt"
+    },
+    "remote-visual": {
+      "path": "modules/remote-visual",
+      "role": "Paired remote visual observation/input service (IRB1, mobile-use MCP stdio, fail-closed lockscreen protection) + optional Windows x64 remote client",
+      "package_id": "io.github.justintunsday.iosremotebridge.opencode",
+      "package_version": "0.1.0+iosagent0.1.0~alpha.1",
+      "upstream_predecessor_version": "0.1.0~dev",
+      "source_repo": "Justintunsday/iOSRemoteBridge",
+      "source_pr": 3,
+      "source_branch": "codex/offline-package-verification",
+      "source_commit": "2e3ff11bfabbb06ebb4d3763ce86907bad4e7930",
+      "source_base_main": "886fc31457d91ef63468f095d73d09bacf2deb18",
+      "excluded_refs": [
+        {
+          "pr": 1,
+          "branch": "codex/ios-controller-objc",
+          "commit": "12afc69af7317482e40caa19e9f90794154402a6",
+          "reason": "Conflicting branch targeting main port 7443 H.264 daemon and introducing lockscreen_view/wake_screen which violates fail-closed lockscreen protection."
+        }
+      ],
+      "license_record": "LICENSES/iOSRemoteBridge-MIT.txt"
+    },
+    "opencode-runtime": {
+      "path": "modules/opencode-runtime",
+      "role": "OpenCode v2.6.7 CLI bundle + OpenTUI libopentui.dylib + Node 26 external runtime packaging + Node 18 fallback verification",
+      "package_id": "opencode",
+      "package_version": "2.6.7-2+iosagent0.1.0~alpha.1",
+      "upstream_predecessor_version": "2.6.7-2",
+      "source_repo": "Justintunsday/opencode-ios",
+      "source_pr": 1,
+      "source_branch": "codex/integrate-tested-cli",
+      "source_commit": "1bd423d770870f9ad7ed96d5b639a53ac9324469",
+      "source_base_main": "4b081dc5b43a52ddd2644c0b94b2c1f22485bc8a",
+      "excluded_refs": [
+        {
+          "branch": "ios13-rootful",
+          "commit": "eb4af3dac9b5de57a332caeb5d7997e874cba37e",
+          "reason": "Experimental iOS 13 rootful (iphoneos-arm) track preserved in upstream opencode-ios; iOS-Agent builds Rootless (arm64) and RootHide (arm64e)."
+        }
+      ],
+      "license_record": "LICENSES/opencode-ios-LICENSE.txt"
+    }
+  },
+  "external_pins": {
+    "node26": {
+      "package_id": "node26",
+      "version": "26.13.0-2",
+      "repository": "Justintunsday/nodejs26-ios",
+      "release_tag": "v26.13.0-2",
+      "asset_name": "node26_26.13.0-2_iphoneos-arm64.deb",
+      "download_url": "https://github.com/Justintunsday/nodejs26-ios/releases/download/v26.13.0-2/node26_26.13.0-2_iphoneos-arm64.deb",
+      "deb_sha256": "8e9979639645fb57262653c84dd705a0fab12acf3e8e4e8b9cb5f7ef793f63b9",
+      "node_binary_sha256": "84613100b3d31a747a55d1132906bfef9417b15a1e33a4088ff1da5956e61ef9"
+    },
+    "roothide_theos": {
+      "repository": "roothide/theos",
+      "commit": "2ca47f3a9f40a39fc0f0d4c582adf6b4ddf21b0e"
+    },
+    "vcpkg": {
+      "repository": "microsoft/vcpkg",
+      "commit": "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
+    }
+  },
+  "contracts": {
+    "control_api_request_schema": "manifest/contracts/control-api.request.schema.json",
+    "control_api_result_schema": "manifest/contracts/control-api.result.schema.json",
+    "irb1_wire_contract": "manifest/contracts/irb1-wire-contract.json",
+    "opencode_isolation_contract": "manifest/contracts/opencode-isolation-contract.json",
+    "package_coordination": "manifest/contracts/package-coordination.json"
+  }
+}

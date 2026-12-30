@@ -1,0 +1,50 @@
+{
+  "schema": "ios-agent.irb1-wire-contract.v1",
+  "magic": "IRB1",
+  "version": 1,
+  "header_bytes": 24,
+  "struct_format": ">4sBBBBIIQ",
+  "frame_types": {
+    "network_allowed": {
+      "IRB_AUTH": 1,
+      "IRB_CONTROL": 2,
+      "IRB_RESPONSE": 3,
+      "IRB_VIDEO": 4,
+      "IRB_PING": 5,
+      "IRB_PONG": 6
+    },
+    "local_ipc_only": {
+      "IRB_START": 128,
+      "IRB_STOP": 129,
+      "IRB_CREDIT": 130,
+      "IRB_HID": 131
+    }
+  },
+  "flags": {
+    "IRB_KEYFRAME": 1,
+    "IRB_BINARY_JPEG": 2
+  },
+  "limits": {
+    "max_control_bytes": 65536,
+    "max_response_bytes": 2097152,
+    "max_payload_bytes": 8388608,
+    "max_literal_text_utf16_units": 1024
+  },
+  "security_invariants": {
+    "service_name": "opencode-mobile-use",
+    "default_port": 7444,
+    "forbidden_port": 7443,
+    "tls_min_version": "TLSv1.2",
+    "der_sha256_pin_required": true,
+    "lockscreen_policy": "fail_closed",
+    "default_mcp_control_flag": false,
+    "mcp_tool_count": 14,
+    "non_replay_on_disconnect": true
+  },
+  "implementations": {
+    "c_header": "modules/remote-visual/shared/irb_protocol.h",
+    "python_codec": "modules/remote-visual/automation/protocol.py",
+    "swift_codec": "apps/personal-agent/Adapters/RemoteBridge/IRB1WireCodec.swift",
+    "swift_guard": "apps/personal-agent/AgentCore/Visual/VisualObservationGuard.swift"
+  }
+}

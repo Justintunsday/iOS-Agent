@@ -1,0 +1,66 @@
+iOS-Agent — NOTICE and Upstream Attribution
+===========================================
+
+This repository (https://github.com/Justintunsday/iOS-Agent) integrates four
+jailbroken iOS AI Agent repositories into a single monorepo while preserving
+all upstream licenses, provenance, and attribution notices. Upstream and
+third-party components are NOT re-licensed by this monorepo; their original
+license texts are preserved in LICENSES/ and inside each module's packaged
+documentation.
+
+This project is independent community software and is not affiliated with,
+sponsored by, or endorsed by Apple Inc., anomalyco / OpenCode, the Node.js
+project, AMD, or the FFmpeg project.
+
+1. Integrated First-Party Modules (Justintunsday)
+-------------------------------------------------
+- apps/personal-agent
+  Source: https://github.com/Justintunsday/personal-agent-ios
+  PR #1 (codex/offline-bridge-contracts) @ 4d556d8df1e2b86ced05724ad160f4acf0c6fc60
+  License record: LICENSES/personal-agent-ios.txt (upstream had no standalone
+  LICENSE file at import time; owned by Justintunsday; distributed under MIT in
+  this monorepo). Incorporates UI/Markdown adaptations from BridgeChat v0.5.0
+  (ios-control-bridge codex/bridgechat-markdown), Keychain/redaction patterns
+  from dots-bridge-client, RootHide launcher pattern adapted from
+  owngoal-dev/codex, and deterministic .deb conventions from opencode-ios.
+
+- modules/control-api
+  Source: https://github.com/Justintunsday/ios-control-bridge
+  PR #2 (codex/offline-bridge-contracts) @ 6e2440bfd7c2ea8b12368c8fa6e7fd8946f99aec
+  License record: LICENSES/ios-control-bridge.txt (upstream had no standalone
+  LICENSE file at import time; owned by Justintunsday; distributed under MIT in
+  this monorepo).
+
+- modules/remote-visual
+  Source: https://github.com/Justintunsday/iOSRemoteBridge
+  PR #3 (codex/offline-package-verification) @ 2e3ff11bfabbb06ebb4d3763ce86907bad4e7930
+  Original license: MIT License — Copyright (c) 2026 坦德雷
+  Preserved in: LICENSES/iOSRemoteBridge-MIT.txt
+
+- modules/opencode-runtime
+  Source: https://github.com/Justintunsday/opencode-ios
+  PR #1 (codex/integrate-tested-cli) @ 1bd423d770870f9ad7ed96d5b639a53ac9324469
+  Original license: MIT License — Copyright (c) 2026 OpenCode iOS port contributors
+  Preserved in: LICENSES/opencode-ios-LICENSE.txt and LICENSES/opencode-ios-NOTICE.txt
+
+2. External Pinned Runtime Dependency
+-------------------------------------
+- node26 (v26.13.0-2, iphoneos-arm64 / converted to iphoneos-arm64e for RootHide)
+  Source: https://github.com/Justintunsday/nodejs26-ios (release v26.13.0-2)
+  Base upstream: Node.js (MIT, https://github.com/nodejs/node) and
+  nodejs-mobile (MIT, https://github.com/nodejs-mobile/nodejs-mobile).
+  Includes statically linked third-party components under their own licenses
+  (V8 BSD-3-Clause, OpenSSL Apache-2.0, ICU Unicode License, libuv MIT,
+  zlib License, c-ares/llhttp/nghttp2/nghttp3/ngtcp2/undici MIT).
+
+3. Upstream Components Built at CI Time
+---------------------------------------
+- OpenCode CLI: https://github.com/anomalyco/opencode (v2.6.7, MIT License,
+  Copyright (c) 2025 anomalyco/opencode contributors), fetched & patched at CI time.
+- OpenTUI native core: https://github.com/anomalyco/opentui (v0.9.18, MIT License),
+  cross-compiled via Zig 0.17.1 and linked with Apple clang into libopentui.dylib.
+- sql.js (v1.15.2, MIT License): used only in the Node 18 fallback CLI bundle.
+- Bun (v1.4.4, MIT License): host build tool only; never packaged or shipped to iOS.
+
+See THIRD_PARTY_NOTICES.md and LICENSES/ for complete third-party terms
+(including Windows client FFmpeg LGPL-2.1-or-later and AMD FSR notices).

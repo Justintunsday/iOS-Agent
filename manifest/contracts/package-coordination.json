@@ -1,0 +1,147 @@
+{
+  "schema": "ios-agent.package-coordination.v1",
+  "release_version": "0.1.0-alpha.1",
+  "install_order": [
+    "node26",
+    "opencode",
+    "ios-control-bridge",
+    "io.github.justintunsday.iosremotebridge.opencode",
+    "com.personalagent.ios"
+  ],
+  "schemes": {
+    "rootless": {
+      "architecture": "iphoneos-arm64",
+      "required_prefix": "var/jb/",
+      "forbidden_prefix": null
+    },
+    "roothide": {
+      "architecture": "iphoneos-arm64e",
+      "required_prefix": "",
+      "forbidden_prefix": "var/jb/"
+    }
+  },
+  "packages": [
+    {
+      "package": "node26",
+      "version": "26.13.0-2",
+      "predecessor_version": "26.13.0-2",
+      "upgrade_relation": "ge",
+      "required_depends": ["firmware (>= 15.0)"],
+      "forbidden_depends": [],
+      "launch_daemons": [],
+      "required_paths": [
+        "usr/bin/node",
+        "usr/lib/node26/node",
+        "usr/lib/node26/libios-posix-compat.dylib",
+        "usr/lib/node26/runtime-manifest.json"
+      ],
+      "required_symlinks": {
+        "usr/lib/nodejs26/node": "../node26/node"
+      }
+    },
+    {
+      "package": "opencode",
+      "version": "2.6.7-2+iosagent0.1.0~alpha.1",
+      "predecessor_version": "2.6.7-2",
+      "upgrade_relation": "gt",
+      "required_depends": ["firmware (>= 15.0)", "node26 (= 26.13.0-2)"],
+      "forbidden_depends": [],
+      "launch_daemons": [],
+      "required_paths": [
+        "usr/bin/opencode",
+        "usr/bin/opencode-ios-bridge",
+        "usr/lib/opencode/cli/opencode.mjs",
+        "usr/lib/opencode/cli/bundle-manifest.json",
+        "usr/lib/opencode/cli/assets/@opentui/core-ios-arm64/libopentui.dylib",
+        "usr/lib/opencode/skills/mobile-use/SKILL.md",
+        "usr/lib/opencode/skills/opencode-ios/SKILL.md"
+      ],
+      "required_symlinks": {
+        "usr/lib/opencode/runtime/node": "../../node26/node"
+      }
+    },
+    {
+      "package": "ios-control-bridge",
+      "version": "0.13.0+iosagent0.1.0~alpha.1",
+      "predecessor_version": "0.13.0",
+      "upgrade_relation": "gt",
+      "required_depends": ["python3"],
+      "forbidden_depends": ["node26", "opencode", "codex"],
+      "launch_daemons": [],
+      "required_paths": [
+        "usr/local/bin/iosctl",
+        "usr/lib/ios-control-bridge/bin/iosctl",
+        "usr/lib/ios-control-bridge/src/ios_control_bridge/cli.py",
+        "usr/lib/ios-control-bridge/skills/ios-control-bridge/SKILL.md",
+        "usr/lib/ios-control-bridge/skills/ios-computer-use/SKILL.md",
+        "usr/lib/TweakInject/icbridge.dylib",
+        "usr/lib/TweakInject/icbridge.plist",
+        "usr/libexec/ios-control-bridge/icb-abi-probe",
+        "usr/libexec/ios-control-bridge/icb-settings"
+      ],
+      "required_symlinks": {
+        "usr/bin/iosctl": "../local/bin/iosctl"
+      }
+    },
+    {
+      "package": "io.github.justintunsday.iosremotebridge.opencode",
+      "version": "0.1.0+iosagent0.1.0~alpha.1",
+      "predecessor_version": "0.1.0~dev",
+      "upgrade_relation": "gt",
+      "required_depends": ["firmware (>= 16.1)", "ellekit | mobilesubstrate"],
+      "forbidden_depends": ["node26", "opencode", "codex"],
+      "launch_daemons": [
+        "Library/LaunchDaemons/io.github.justintunsday.iosremotebridge.opencode.plist"
+      ],
+      "required_paths": [
+        "usr/bin/iosremotebridge-opencoded",
+        "Library/LaunchDaemons/io.github.justintunsday.iosremotebridge.opencode.plist",
+        "Library/MobileSubstrate/DynamicLibraries/IRBOpenCodeSpringBoard.dylib",
+        "Library/MobileSubstrate/DynamicLibraries/IRBOpenCodeSpringBoard.plist",
+        "usr/lib/iosremotebridge-opencode/automation/mcp_stdio.py",
+        "usr/lib/iosremotebridge-opencode/automation/paths.py",
+        "usr/lib/iosremotebridge-opencode/skills/mobile-use/SKILL.md"
+      ],
+      "required_symlinks": {}
+    },
+    {
+      "package": "com.personalagent.ios",
+      "version": "0.7.1+iosagent0.1.0~alpha.1",
+      "predecessor_version": "0.7.0-ios26-native",
+      "upgrade_relation": "gt",
+      "required_depends": ["firmware (>= 16.0)"],
+      "forbidden_depends": ["node26", "nodejs", "opencode", "codex"],
+      "launch_daemons": [
+        "Library/LaunchDaemons/com.personalagent.agentd.plist",
+        "Library/LaunchDaemons/com.personalagent.agent-execd.plist"
+      ],
+      "required_paths": [
+        "Applications/PersonalAgent.app/PersonalAgent",
+        "Applications/PersonalAgent.app/Info.plist",
+        "Applications/PersonalAgent.app/PlugIns/PersonalAgentWidgets.appex/PersonalAgentWidgets",
+        "Library/LaunchDaemons/com.personalagent.agentd.plist",
+        "Library/LaunchDaemons/com.personalagent.agent-execd.plist",
+        "usr/libexec/personal-agent/agentd",
+        "usr/libexec/personal-agent/agent-execd",
+        "usr/libexec/personal-agent/agentd-launcher",
+        "usr/libexec/personal-agent/agent-execd-launcher",
+        "usr/share/personal-agent/package-manifest.json"
+      ],
+      "required_symlinks": {}
+    }
+  ],
+  "security_policy": {
+    "all_launch_daemons_must_run_as_user": "mobile",
+    "all_launch_daemons_must_run_as_group": "mobile",
+    "all_launch_daemons_required_umask": 63,
+    "allow_file_overlaps_between_packages": false,
+    "allow_absolute_symlinks": false,
+    "allow_architecture_mixing": false,
+    "forbid_world_writable_files": true,
+    "preserved_user_state_directories": [
+      "/var/mobile/Library/Application Support/PersonalAgent",
+      "/var/mobile/Library/iOSRemoteBridgeOpenCode",
+      "/var/mobile/Library/ios-control-bridge"
+    ]
+  }
+}

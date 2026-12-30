@@ -1,0 +1,15 @@
+Provenance & License Record — personal-agent-ios
+================================================
+
+Upstream repository: https://github.com/Justintunsday/personal-agent-ios
+Imported PR / branch: PR #1 (codex/offline-bridge-contracts)
+Imported commit SHA: 4d556d8df1e2b86ced05724ad160f4acf0c6fc60
+Base main commit SHA: a98911d0e8bdae78734a3c5057101a0e2610a73c
+
+Upstream license status at import:
+No standalone LICENSE file existed in Justintunsday/personal-agent-ios at commit
+4d556d8df1e2b86ced05724ad160f4acf0c6fc60. Both repositories are owned by
+Justintunsday. Within Justintunsday/iOS-Agent, this module is distributed under
+the monorepo root MIT License (see ../LICENSE), preserving all in-source
+attribution comments (BridgeChat v0.5.0, dots-bridge-client, owngoal-dev/codex
+launcher pattern, and opencode-ios deterministic packaging conventions).

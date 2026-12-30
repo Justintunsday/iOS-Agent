@@ -1,0 +1,106 @@
+# OpenCode iOS port -- dependency patch for @opentui/core 0.9.9 (published package)
+# Title: accept the iPhoneOS "ios" native asset target for the OpenTUI renderer
+#
+# Applied by scripts/build-opencode-bundle.sh (command: deps-patch) AFTER `bun install`,
+# because it patches the installed @opentui/core package, not the upstream OpenCode source.
+# It is only applied for the node26 CLI variant (the only runtime with node:ffi).
+#
+# Upstream OpenTUI 0.9.9 ships native assets for darwin/linux/win32 only
+# (node-asset-target.ts NATIVE_FILE_NAMES); the iPhoneOS build of libopentui.dylib
+# (patches/opentui-ios in this repo, artifact `opentui-ios-renderer`) is described by the
+# extra "ios" entry. Runtime lookup: the CLI iOS prelude sets OTUI_ASSET_ROOT to the
+# installed assets directory and the loader resolves
+# <OTUI_ASSET_ROOT>/@opentui/core-ios-arm64/libopentui.dylib.
+#
+# Two pieces:
+#   * node-assets.js (build time, imported by packages/cli/script/node-assets.ts):
+#     "ios" entry + resolve the native asset source from OPENCODE_OPENTUI_IOS_DYLIB so the
+#     asset collector can stage the prebuilt dylib (there is no npm ios package) and export
+#     the descriptor helper for the port's host resolver check.
+#   * chunk-node-0d21k9fy.js / chunk-bun-ckdbbp9t.js (runtime FFI loader): "ios" entry and a
+#     defensive platform fallback: an iOS bundle (OPENCODE_IOS=1) whose runtime reports
+#     process.platform === "darwin" (known Node 26 iOS runtime regression) still resolves
+#     ios-arm64; runtimes reporting "ios" take the direct path.
+#
+# Test: venv-free `git apply --check` on the installed 0.9.9 package; scripts/build-opencode-bundle.sh
+#       deps-patch + build + the host resolver check (src/opencode-ios/opentui_ios_asset_check.mjs).
+# Status: static/host verification only; end-to-end TUI load is device-verified separately.
+
+diff --git a/node_modules/@opentui/core/chunk-bun-ckdbbp9t.js b/node_modules/@opentui/core/chunk-bun-ckdbbp9t.js
+--- a/node_modules/@opentui/core/chunk-bun-ckdbbp9t.js
++++ b/node_modules/@opentui/core/chunk-bun-ckdbbp9t.js
+@@ -5980,7 +5980,8 @@
+ var NATIVE_FILE_NAMES = {
+   darwin: "libopentui.dylib",
+   linux: "libopentui.so",
+-  win32: "opentui.dll"
++  win32: "opentui.dll",
++  ios: "libopentui.dylib"
+ };
+ function getNativeAssetDescriptor(target) {
+   if (!Object.hasOwn(NATIVE_FILE_NAMES, target.platform) || target.arch !== "arm64" && target.arch !== "x64") {
+@@ -6007,7 +6008,7 @@
+     throw new Error(`On Linux, OPENTUI_LIBC must be unset, empty, "glibc", or "musl", got ${JSON.stringify(libc)}`);
+   }
+   return {
+-    platform: process.platform,
++    platform: process.platform === "darwin" && process.env.OPENCODE_IOS === "1" ? "ios" : process.platform,
+     arch: process.arch,
+     ...process.platform === "linux" && libc === "musl" ? { libc } : {}
+   };
+diff --git a/node_modules/@opentui/core/chunk-node-0d21k9fy.js b/node_modules/@opentui/core/chunk-node-0d21k9fy.js
+--- a/node_modules/@opentui/core/chunk-node-0d21k9fy.js
++++ b/node_modules/@opentui/core/chunk-node-0d21k9fy.js
+@@ -5990,7 +5990,8 @@
+ var NATIVE_FILE_NAMES = {
+   darwin: "libopentui.dylib",
+   linux: "libopentui.so",
+-  win32: "opentui.dll"
++  win32: "opentui.dll",
++  ios: "libopentui.dylib"
+ };
+ function getNativeAssetDescriptor(target) {
+   if (!Object.hasOwn(NATIVE_FILE_NAMES, target.platform) || target.arch !== "arm64" && target.arch !== "x64") {
+@@ -6017,7 +6018,7 @@
+     throw new Error(`On Linux, OPENTUI_LIBC must be unset, empty, "glibc", or "musl", got ${JSON.stringify(libc)}`);
+   }
+   return {
+-    platform: process.platform,
++    platform: process.platform === "darwin" && process.env.OPENCODE_IOS === "1" ? "ios" : process.platform,
+     arch: process.arch,
+     ...process.platform === "linux" && libc === "musl" ? { libc } : {}
+   };
+diff --git a/node_modules/@opentui/core/node-assets.js b/node_modules/@opentui/core/node-assets.js
+--- a/node_modules/@opentui/core/node-assets.js
++++ b/node_modules/@opentui/core/node-assets.js
+@@ -7,7 +7,8 @@
+ var NATIVE_FILE_NAMES = {
+   darwin: "libopentui.dylib",
+   linux: "libopentui.so",
+-  win32: "opentui.dll"
++  win32: "opentui.dll",
++  ios: "libopentui.dylib"
+ };
+ function getNativeAssetDescriptor(target) {
+   if (!Object.hasOwn(NATIVE_FILE_NAMES, target.platform) || target.arch !== "arm64" && target.arch !== "x64") {
+@@ -219,7 +220,9 @@
+   const native = getNativeAssetDescriptor(target);
+   const coreRoot = resolveCoreRuntimeRoot();
+   const parserRoot = resolve(dirname(fileURLToPath(import.meta.url)), "lib/tree-sitter");
+-  const nativeRoot = dirname(resolvePackageEntry(native.packageName));
++  const nativeRoot = target.platform === "ios" && process.env.OPENCODE_OPENTUI_IOS_DYLIB
++    ? dirname(resolve(process.env.OPENCODE_OPENTUI_IOS_DYLIB))
++    : dirname(resolvePackageEntry(native.packageName));
+   const assets = [
+     { key: native.key, source: join2(nativeRoot, native.fileName) },
+     { key: PARSER_WORKER_KEY, source: join2(coreRoot, "parser.worker.js") },
+@@ -265,7 +268,8 @@
+   }
+ }
+ export {
+-  getNodeAssets
++  getNodeAssets,
++  getNativeAssetDescriptor
+ };
+ 
+ //# debugId=B2E80A3988F0509664756E2164756E21

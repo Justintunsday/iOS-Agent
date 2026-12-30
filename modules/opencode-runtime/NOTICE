@@ -1,0 +1,99 @@
+OpenCode iOS port — NOTICE and upstream attribution
+===================================================
+
+This repository (https://github.com/Justintunsday/opencode-ios) is an
+independent, community port of the OpenCode CLI to jailbroken iOS (rootless).
+It is not affiliated with, sponsored by, or endorsed by anomalyco, the OpenCode
+project, the Node.js project, or Apple Inc. "OpenCode", "Node.js", "iOS",
+"Dopamine", "Sileo", "NewTerm" and other names are used only for identification
+and belong to their respective owners.
+
+Licensing of this repository
+----------------------------
+
+All original code in this repository (GitHub Actions workflows, packaging
+scripts, Python verification tooling, launcher, maintainer scripts and docs) is
+licensed under the MIT License — Copyright (c) 2026 OpenCode iOS port
+contributors. See the LICENSE file. Upstream software is not re-licensed here;
+the upstream licenses below apply to the upstream components.
+
+OpenCode (upstream CLI source and documentation)
+-----------------------------------------------
+
+Project:  OpenCode — https://github.com/anomalyco/opencode
+License:  MIT License
+Copyright (c) 2025 anomalyco/opencode contributors
+Pinned:   UPSTREAM.lock -> OPENCODE_REF=e78283a2217c8c7501c5b45a4687ab1781f8e8c2
+          (v2.6.7, bundled into the .deb as the Vite Node.js bundle opencode.mjs
+          plus assets; full MIT text is reproduced in LICENSE and in the
+          packaged /var/jb/usr/share/doc/opencode/copyright)
+
+The upstream repository is consumed as an external dependency and adapted only
+through patches applied to a clean checkout at CI time. Upstream history, files
+and license notices are preserved; no upstream repository is modified.
+
+OpenTUI (native iPhoneOS TUI renderer)
+--------------------------------------
+
+Project:  OpenTUI — https://github.com/anomalyco/opentui (v0.9.18)
+Pinned:   514532afbe14fa133a3ad3ec381d7d5053b72e52
+License:  MIT License
+Shipped:  usr/lib/opencode/cli/assets/@opentui/core-ios-arm64/libopentui.dylib
+          (compiled with Zig 0.17.1 host toolchain and linked/ad-hoc signed with
+          Apple clang++ / codesign for iPhoneOS arm64)
+
+Node.js, nodejs26-ios and nodejs-mobile (native iPhoneOS runtimes)
+------------------------------------------------------------------
+
+Project:  Node.js — https://github.com/nodejs/node (v26.13.0 active; v22.9.0 /
+          v18.20.4 legacy fallback)
+          nodejs26-ios — https://github.com/Justintunsday/nodejs26-ios (v26.13.0-2)
+          nodejs-mobile — https://github.com/nodejs-mobile/nodejs-mobile
+License:  MIT License — Copyright Node.js contributors; nodejs-mobile
+          contributors
+Shipped:  External dependency package `node26 (= 26.13.0-2)` providing
+          usr/lib/node26/node and usr/lib/node26/libios-posix-compat.dylib
+          (symlinked from usr/lib/opencode/runtime/node)
+
+The Node.js binary statically includes third-party components that carry their
+own licenses; they are NOT sublicensed under this repository's MIT license. The
+authoritative list is the upstream Node.js LICENSE file, which includes among
+others:
+
+  * V8 (BSD-3-Clause, Copyright the V8 project authors)
+  * OpenSSL (Apache-2.0, Copyright the OpenSSL project authors)
+  * ICU (Unicode License, Copyright Unicode, Inc. and others)
+  * libuv (MIT, Copyright libuv contributors)
+  * zlib (zlib License, Copyright Jean-loup Gailly and Mark Adler)
+  * c-ares (MIT), llhttp (MIT), nghttp2 (MIT), nghttp3 (MIT),
+    ngtcp2 (MIT), undici (MIT), and the npm toolchain (Artistic-2.0)
+
+sql.js (Node 18 fallback bundle only)
+-------------------------------------
+
+Project:  sql.js — https://github.com/sql-js/sql.js (v1.15.2)
+License:  MIT License
+Used:     Only in the optional Node 18.20.4 fallback CLI bundle as a
+          WebAssembly SQLite shim; not shipped in the primary Node 26 package.
+
+Bun & Zig (host build tools only — NOT shipped)
+-----------------------------------------------
+
+Project:  Bun — https://github.com/oven-sh/bun (v1.4.4, MIT License)
+          Zig — https://ziglang.org (v0.17.1, MIT License)
+Used on CI runners only to build upstream bundles and static renderer objects;
+neither tool is packaged or distributed on iOS.
+
+Packaged attribution
+--------------------
+
+The packaged `opencode` `.deb` installs LICENSE, NOTICE, copyright, and
+documentation under usr/share/doc/opencode/ so upstream attributions travel
+with the binary distribution.
+
+Secrets
+-------
+
+No API keys, tokens, private keys or credentials are stored in this repository or
+embedded in the package. Provider authentication is configured by the user at
+runtime (`opencode auth login`) and stored in the user's home directory.

@@ -1,0 +1,45 @@
+{
+  "schema": "ios-agent.opencode-isolation-contract.v1",
+  "supervisor": {
+    "implementation": "apps/personal-agent/Adapters/OpenCode/OpenCodeSupervisor.swift",
+    "subprocess_runner": "apps/personal-agent/Adapters/ControlAPI/POSIXSubprocessRunner.swift",
+    "restricted_mcp_proxy": "apps/personal-agent/AgentCore/Workflow/RestrictedMCPProxy.swift",
+    "max_concurrent_processes": 1,
+    "resident_idle_processes": 0,
+    "workspace_dir_mode": "0700",
+    "config_file_mode": "0600",
+    "required_env": {
+      "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
+      "OPENCODE_CONFIG_PATTERN": "<HOME>/opencode.json"
+    },
+    "denied_permissions": {
+      "bash": "deny",
+      "edit": "deny",
+      "webfetch": "deny"
+    },
+    "stripped_secret_env_vars": [
+      "FLASH_API_KEY",
+      "DOTS_BRIDGE_API_KEY",
+      "IRB_PAIRING_SECRET",
+      "OPENCODE_SERVER_PASSWORD",
+      "SSH_AUTH_SOCK",
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES"
+    ]
+  },
+  "runtime_package": {
+    "opencode_launcher": "modules/opencode-runtime/packaging/node26-dependent/opencode",
+    "bridge_wrapper": "modules/opencode-runtime/packaging/rootless/usr/bin/opencode-ios-bridge",
+    "required_node_flags": [
+      "--single-threaded",
+      "--no-warnings"
+    ],
+    "required_compat_dylib": "libios-posix-compat.dylib",
+    "bundled_skills": [
+      "opencode-ios",
+      "mobile-use"
+    ],
+    "packaged_control_api_private_entry": "usr/lib/ios-control-bridge/bin/iosctl",
+    "packaged_remote_visual_root": "usr/lib/iosremotebridge-opencode"
+  }
+}

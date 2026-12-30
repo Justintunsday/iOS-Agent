@@ -1,0 +1,828 @@
+name: iOS-Agent Unified CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ios-agent-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compliance-and-python-host:
+    name: Compliance, Python Suites, C++ Tests & Cross-Module Contracts (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Monorepo secrets, PII & license compliance audit
+        run: python3 scripts/audit_monorepo_compliance.py
+
+      - name: Control API Python unit tests (modules/control-api)
+        working-directory: modules/control-api
+        run: |
+          python -m unittest discover -s tests -v
+          python scripts/package_deb.py --scheme both --output-dir build/ci-layout-debs
+          python scripts/verify_deb.py build/ci-layout-debs/*.deb
+          python scripts/vphone_verify_ios26.py --help
+
+      - name: Remote Visual Python stdlib tests (modules/remote-visual)
+        working-directory: modules/remote-visual
+        run: python -S -m unittest discover -s automation/tests -v
+
+      - name: Remote Visual full MCP SDK & C++17 host tests (Python 3.12)
+        if: matrix.python == '3.12'
+        working-directory: modules/remote-visual
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r automation/requirements-mcp.txt
+          python -m unittest discover -s automation/tests -v
+          cmake -S . -B build-cpp -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-cpp --parallel
+          ctest --test-dir build-cpp --output-on-failure
+
+      - name: OpenCode Runtime Python unit tests (modules/opencode-runtime)
+        working-directory: modules/opencode-runtime
+        run: python -B -m unittest discover -s tests -v
+
+      - name: PersonalAgent fixture & packaging unit tests (apps/personal-agent)
+        working-directory: apps/personal-agent
+        run: |
+          python -m unittest discover -s Tests/Fixtures -v
+          python Packaging/RootHide/package_deb.py --scheme both --output-dir build/ci-layout-debs
+          python Packaging/RootHide/verify_package.py build/ci-layout-debs/*.deb
+
+      - name: Unified cross-module offline contract & MCP stdio integration
+        run: python3 scripts/check_contracts.py
+
+  swift-core-and-contracts:
+    name: PersonalAgent Swift 6 Core, Security, Semantics, Recovery & Bridge Contracts (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native SQLite3 / curl / xml2 libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libcurl4-openssl-dev libxml2-dev
+
+      - name: Cache Swift 6.0.3 toolchain
+        id: swift_cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/swift-6.0.3
+          key: swift-6.0.3-ubuntu24.04-v1
+
+      - name: Install Swift 6.0.3 toolchain
+        if: steps.swift_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/swift-6.0.3
+          curl -fsSL https://download.swift.org/swift-6.0.3-release/ubuntu2404/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-ubuntu24.04.tar.gz \
+            | tar -xz -C /tmp/swift-6.0.3 --strip-components=1
+
+      - name: Add Swift to PATH
+        run: |
+          echo "/tmp/swift-6.0.3/usr/bin" >> "$GITHUB_PATH"
+          /tmp/swift-6.0.3/usr/bin/swift --version
+
+      - name: Build and run full Swift test suite (Unit, Integration, Security, Semantics, Recovery, Device)
+        working-directory: apps/personal-agent
+        run: |
+          swift build
+          swift test --verbose
+
+      - name: Smoke-test agentd & agent-execd binaries and dry-run host verification
+        working-directory: apps/personal-agent
+        run: |
+          set -euo pipefail
+          .build/debug/agentd --smoke
+          .build/debug/agent-execd --smoke
+          .build/debug/agentd --probe | python3 -c "import json,sys; d=json.load(sys.stdin); assert not d['isRoot']; print('AGENTD_PROBE_OK', d['bootstrapType'], d['executionUser'])"
+          python3 -m unittest discover -s Tests/Fixtures -v
+
+      - name: Run full cross-module contract tests including Swift adapters
+        run: python3 scripts/check_contracts.py --with-swift
+
+  build-personal-agent-ios:
+    name: Build PersonalAgent.app, Widgets & Daemons (macos-26 / Xcode 26.2, RootHide + Rootless)
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Xcode 26.2 & resolve coordinated package version
+        id: ver
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          PA_VERSION=$(python3 -c "import json; print(json.load(open('manifest/release-manifest.json'))['modules']['personal-agent']['package_version'])")
+          echo "pa_version=$PA_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build RootHide (iphoneos-arm64e) IPA & .deb with Liquid Glass verification
+        working-directory: apps/personal-agent
+        run: |
+          python3 scripts/build_ios_app.py \
+            --platform device \
+            --scheme roothide \
+            --require-liquid-glass \
+            --deb-version "${{ steps.ver.outputs.pa_version }}"
+
+      - name: Build Rootless (iphoneos-arm64, minos 16.1) IPA & .deb with Liquid Glass verification
+        working-directory: apps/personal-agent
+        run: |
+          python3 scripts/build_ios_app.py \
+            --platform device \
+            --scheme rootless \
+            --require-liquid-glass \
+            --deb-version "${{ steps.ver.outputs.pa_version }}"
+
+      - name: Stage RootHide & Rootless PersonalAgent artifacts
+        working-directory: apps/personal-agent
+        run: |
+          set -euo pipefail
+          mkdir -p build/stage-roothide build/stage-rootless
+          cp build/ios-out/device-roothide/deb/*.deb build/ios-out/device-roothide/PersonalAgent-*-roothide.ipa build/ios-out/device-roothide/manifest.json build/stage-roothide/
+          cp build/ios-out/device-rootless/deb/*.deb build/ios-out/device-rootless/PersonalAgent-*-rootless.ipa build/ios-out/device-rootless/manifest.json build/stage-rootless/
+          (cd build/stage-roothide && shasum -a 256 *.deb *.ipa manifest.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+          (cd build/stage-rootless && shasum -a 256 *.deb *.ipa manifest.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personal-agent-roothide-arm64e
+          path: apps/personal-agent/build/stage-roothide/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personal-agent-rootless-arm64
+          path: apps/personal-agent/build/stage-rootless/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-control-api-ios:
+    name: Build Control API Native Helpers, Tweaks & Debs (macos-26 / Xcode 26.2, RootHide + Rootless)
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Xcode 26.2 & resolve coordinated package version
+        id: ver
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          ICB_VERSION=$(python3 -c "import json; print(json.load(open('manifest/release-manifest.json'))['modules']['control-api']['package_version'])")
+          echo "icb_version=$ICB_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Compile all 13 native Mach-O components & build verified RootHide + Rootless .debs
+        working-directory: modules/control-api
+        run: |
+          set -euo pipefail
+          python3 scripts/build_native_ios26.py \
+            --scheme both \
+            --version "${{ steps.ver.outputs.icb_version }}" \
+            --output-dir build/ios26-out \
+            --package
+          mkdir -p build/stage-roothide build/stage-rootless
+          cp build/ios26-out/debs/*_iphoneos-arm64e.deb build/ios26-out/roothide/build-manifest.json build/stage-roothide/
+          cp build/ios26-out/debs/*_iphoneos-arm64.deb build/ios26-out/rootless/build-manifest.json build/stage-rootless/
+          (cd build/stage-roothide && shasum -a 256 *.deb build-manifest.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+          (cd build/stage-rootless && shasum -a 256 *.deb build-manifest.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: control-api-roothide-arm64e
+          path: modules/control-api/build/stage-roothide/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: control-api-rootless-arm64
+          path: modules/control-api/build/stage-rootless/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-remote-visual-ios:
+    name: Build Remote Visual Daemon & SpringBoard Tweak (macos-26 / Theos, RootHide + Rootless)
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      THEOS: ${{ github.workspace }}/.theos-toolchain
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26.2 if installed
+        run: |
+          set -euo pipefail
+          if [ -d "/Applications/Xcode_26.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install Theos build dependencies
+        run: brew install ldid dpkg make
+
+      - name: Install pinned roothide/theos
+        run: |
+          set -euo pipefail
+          THEOS_SHA=$(python3 -c "import json; print(json.load(open('manifest/release-manifest.json'))['external_pins']['roothide_theos']['commit'])")
+          git init "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch --depth=1 origin "$THEOS_SHA"
+          git -C "$THEOS" checkout --detach FETCH_HEAD
+          git -C "$THEOS" submodule update --init --recursive --depth=1 || git -C "$THEOS" submodule update --init --recursive
+
+      - name: Static-check scripts & run macOS host ObjC validator tests
+        working-directory: modules/remote-visual
+        run: |
+          set -euo pipefail
+          sh -n ios/layout/DEBIAN/postinst
+          sh -n ios/layout/DEBIAN/prerm
+          clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation tools/validation-tests.m -o validation-tests
+          ./validation-tests
+
+      - name: Build and verify RootHide (iphoneos-arm64e) and Rootless (iphoneos-arm64) packages
+        working-directory: modules/remote-visual
+        run: |
+          set -euo pipefail
+          export SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          chmod +x ios/layout/DEBIAN/postinst ios/layout/DEBIAN/prerm
+          mkdir -p dist/roothide dist/rootless build-logs/roothide build-logs/rootless
+
+          expected_version="$(awk '$1 == "Version:" {print $2}' ios/control)"
+          test -n "$expected_version"
+
+          build_and_verify() {
+            local scheme="$1"
+            local expected_arch="$2"
+            local logs="build-logs/$scheme"
+            local out="dist/$scheme"
+
+            rm -rf ios/.theos ios/daemon/.theos ios/agent/.theos ios/packages extracted-package
+            gmake -C ios package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$scheme" 2>&1 | tee "$logs/ios-build.log"
+
+            local packages=(ios/packages/*.deb)
+            test "${#packages[@]}" = 1
+            local package="${packages[0]}"
+            test "$(dpkg-deb -f "$package" Package)" = io.github.justintunsday.iosremotebridge.opencode
+            test "$(dpkg-deb -f "$package" Architecture)" = "$expected_arch"
+            test "$(dpkg-deb -f "$package" Version)" = "$expected_version"
+            case "$package" in
+              *"_${expected_version}_${expected_arch}.deb") ;;
+              *) echo "Unexpected package filename: $package" >&2; exit 1 ;;
+            esac
+
+            dpkg-deb --contents "$package" > "$logs/package-files.txt"
+            dpkg-deb --extract "$package" extracted-package
+
+            BUILD_SCHEME="$scheme" LOGS_DIR="$logs" python3 -S - <<'PY'
+          import json, os, pathlib, plistlib, subprocess, sys
+          scheme = os.environ['BUILD_SCHEME']
+          logs_dir = pathlib.Path(os.environ['LOGS_DIR'])
+          extracted = pathlib.Path('extracted-package').resolve()
+          if scheme == 'roothide':
+              assert not (extracted / 'var/jb').exists()
+              assert 'var/jb' not in (logs_dir / 'package-files.txt').read_text()
+              base = extracted
+              expected_program = '/usr/bin/iosremotebridge-opencoded'
+          else:
+              base = (extracted / 'var/jb').resolve()
+              assert base.is_dir()
+              expected_program = '/var/jb/usr/bin/iosremotebridge-opencoded'
+
+          root = base / 'usr/lib/iosremotebridge-opencode'
+          pkg = 'io.github.justintunsday.iosremotebridge.opencode'
+          job = plistlib.loads((base / f'Library/LaunchDaemons/{pkg}.plist').read_bytes())
+          assert job['Label'] == pkg
+          assert job['UserName'] == 'mobile'
+          assert job['GroupName'] == 'mobile'
+          assert job['Umask'] == 63
+          assert job['ProgramArguments'] == [expected_program]
+          messages = [
+              {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-11-25'}},
+              {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+              {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'},
+          ]
+          p = subprocess.run([sys.executable, '-S', '-m', 'automation.mcp_stdio', '--mobile-use', '--config', 'absent.json'],
+                             cwd=root, input='\n'.join(json.dumps(m) for m in messages) + '\n',
+                             capture_output=True, text=True, timeout=10, check=True)
+          assert len(json.loads(p.stdout.splitlines()[1])['result']['tools']) == 14
+          PY
+
+            local prefix="extracted-package"
+            if [ "$scheme" = "rootless" ]; then
+              prefix="extracted-package/var/jb"
+            fi
+            local daemon="$prefix/usr/bin/iosremotebridge-opencoded"
+            local dylib="$prefix/Library/MobileSubstrate/DynamicLibraries/IRBOpenCodeSpringBoard.dylib"
+            lipo -info "$daemon" | tee "$logs/daemon-architectures.txt"
+            lipo -info "$dylib" | tee "$logs/bridge-architectures.txt"
+            if [ "$scheme" = "roothide" ]; then
+              grep -q 'arm64e' "$logs/daemon-architectures.txt"
+            else
+              grep -q 'arm64' "$logs/daemon-architectures.txt"
+            fi
+            grep -q 'arm64e' "$logs/bridge-architectures.txt"
+            otool -l "$daemon" | grep -Eq 'platform (2|IOS)\b'
+            otool -l "$dylib" | grep -Eq 'platform (2|IOS)\b'
+            otool -l "$daemon" | grep -q 'LC_CODE_SIGNATURE'
+            otool -l "$dylib" | grep -q 'LC_CODE_SIGNATURE'
+            ldid -e "$daemon" | grep -q 'platform-application'
+            strings -a "$dylib" > "$logs/bridge-strings.txt"
+            for class in Bridge Capture Input LocalPeer; do
+              grep -Fxq "IRBOpenCode$class" "$logs/bridge-strings.txt"
+              if grep -Fxq "IRB$class" "$logs/bridge-strings.txt"; then
+                echo "SpringBoard class overlaps with main: IRB$class" >&2
+                exit 1
+              fi
+            done
+            cp "$package" "$out/"
+            (cd "$out" && shasum -a 256 *.deb > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+          }
+
+          build_and_verify roothide iphoneos-arm64e
+          build_and_verify rootless iphoneos-arm64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-visual-roothide-arm64e
+          path: modules/remote-visual/dist/roothide/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-visual-rootless-arm64
+          path: modules/remote-visual/dist/rootless/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-opentui-renderer:
+    name: Build OpenTUI Native iOS Renderer libopentui.dylib (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      OPENTUI_BUILD_DIR: dist/opentui-build
+      OPENTUI_DIST: dist/opentui-ios-renderer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Zig toolchain and OpenTUI checkout
+        uses: actions/cache@v4
+        with:
+          path: |
+            modules/opencode-runtime/dist/opentui-build/zig
+            modules/opencode-runtime/dist/opentui-build/opentui
+            modules/opencode-runtime/dist/opentui-build/zig-cache
+          key: opentui-ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('modules/opencode-runtime/patches/opentui-ios/**', 'modules/opencode-runtime/scripts/build-opentui-ios.sh') }}
+          restore-keys: opentui-ios-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build, sign and audit iPhoneOS arm64 libopentui.dylib
+        working-directory: modules/opencode-runtime
+        run: bash scripts/build-opentui-ios.sh all
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opentui-ios-renderer
+          path: modules/opencode-runtime/dist/opentui-ios-renderer/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-opencode-cli-node26:
+    name: Build OpenCode v2.6.7 CLI Node 26 Real-TUI Bundle (macos-15-intel)
+    needs: build-opentui-renderer
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      OPENCODE_TARGET: ios-arm64
+      OPENCODE_IOS: '1'
+      OPENCODE_IOS_NODE26: '1'
+      OPENCODE_ARTIFACT_DIR: ${{ github.workspace }}/modules/opencode-runtime/dist/opencode-cli-node26-ios
+      OPENCODE_ARTIFACT_NAME: opencode-cli-node26-ios
+      OPENCODE_NODE_MATRIX: '26.13.0 24.22.2'
+      OPENCODE_SMOKE_REQUIRED: '26.13.0'
+      OPENCODE_OPENTUI_IOS_DYLIB: ${{ github.workspace }}/modules/opencode-runtime/dist/opentui-ios-renderer/libopentui.dylib
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: opentui-ios-renderer
+          path: modules/opencode-runtime/dist/opentui-ios-renderer
+
+      - name: Verify freshly built OpenTUI renderer (SHA-256, Mach-O, Apple ad-hoc codesign)
+        working-directory: modules/opencode-runtime
+        run: |
+          set -euo pipefail
+          dylib="dist/opentui-ios-renderer/libopentui.dylib"
+          (cd dist/opentui-ios-renderer && shasum -a 256 -c SHA256SUMS)
+          actual="$(shasum -a 256 "$dylib" | awk '{print $1}')"
+          echo "OPENCODE_OPENTUI_IOS_DYLIB_SHA256=$actual" >> "$GITHUB_ENV"
+          python3 scripts/check_macho.py "$dylib" --kind dylib --max-minos 16.1.1
+          xcrun codesign --verify --verbose=2 "$dylib"
+          codesign -dvv "$dylib" 2>&1 | grep -q 'Signature=adhoc'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Fetch, patch, test, bundle & host-smoke OpenCode v2.6.7 (Node 26)
+        working-directory: modules/opencode-runtime
+        run: |
+          set -euo pipefail
+          bash scripts/build-opencode-bundle.sh fetch
+          bash scripts/build-opencode-bundle.sh patches
+          bash scripts/build-opencode-bundle.sh install
+          bash scripts/build-opencode-bundle.sh deps-patches
+          (cd upstream-src/opencode/packages/tui && bun run typecheck:tsc && bun test --timeout 30000 test/mobile-ui.test.tsx test/mobile-terminal.test.ts test/config-v2.test.tsx test/feature-plugins/home-footer.test.ts test/feature-plugins/prompt-footer.test.tsx)
+          bash scripts/build-opencode-bundle.sh build
+          bash scripts/build-opencode-bundle.sh stage
+          bash scripts/build-opencode-bundle.sh assetcheck
+          bash scripts/build-opencode-bundle.sh smoke
+          bash scripts/build-opencode-bundle.sh manifest
+          bash scripts/build-opencode-bundle.sh verify
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opencode-cli-node26-ios
+          path: modules/opencode-runtime/dist/opencode-cli-node26-ios/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-opencode-cli-node18-fallback:
+    name: Build & Host-Smoke OpenCode Node 18 Fallback Bundle (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      OPENCODE_TARGET: ios-arm64
+      OPENCODE_IOS: '1'
+      OPENCODE_IOS_NODE18: '1'
+      OPENCODE_ARTIFACT_DIR: ${{ github.workspace }}/modules/opencode-runtime/dist/opencode-cli-node18-ios
+      OPENCODE_ARTIFACT_NAME: opencode-cli-node18-ios
+      OPENCODE_NODE_MATRIX: '18.20.4 22.9.0'
+      OPENCODE_SMOKE_REQUIRED: '18.20.4'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Fetch, patch, bundle & host-smoke Node 18 fallback CLI
+        working-directory: modules/opencode-runtime
+        run: |
+          set -euo pipefail
+          bash scripts/build-opencode-bundle.sh all
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opencode-cli-node18-ios
+          path: modules/opencode-runtime/dist/opencode-cli-node18-ios/
+          if-no-files-found: error
+          retention-days: 14
+
+  package-opencode-debs:
+    name: Assemble & Verify OpenCode + Node 26 Rootless & RootHide Debs (Ubuntu 24.04)
+    needs: build-opencode-cli-node26
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: opencode-cli-node26-ios
+          path: modules/opencode-runtime/.artifacts/cli
+
+      - name: Download pinned external node26_26.13.0-2_iphoneos-arm64.deb & verify SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p modules/opencode-runtime/.artifacts/node26
+          python3 - <<'PY'
+          import hashlib, json, pathlib, urllib.request
+          m = json.load(open('manifest/release-manifest.json'))
+          pin = m['external_pins']['node26']
+          dest = pathlib.Path('modules/opencode-runtime/.artifacts/node26') / pin['asset_name']
+          urllib.request.urlretrieve(pin['download_url'], dest)
+          actual = hashlib.sha256(dest.read_bytes()).hexdigest()
+          assert actual == pin['deb_sha256'], f"node26 SHA-256 mismatch: {actual} != {pin['deb_sha256']}"
+          print("VERIFIED_NODE26_PIN", dest.name, actual)
+          PY
+
+      - name: Assemble Rootless & RootHide OpenCode + Node 26 .debs from freshly built CLI
+        working-directory: modules/opencode-runtime
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_roothide_conversion.py -v
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          manifest = json.load(open('../../manifest/release-manifest.json'))
+          base_pin = json.load(open('packaging/node26-dependent/pins.json'))
+          cli_dir = pathlib.Path('.artifacts/cli')
+          cli_sha = hashlib.sha256((cli_dir / 'opencode.mjs').read_bytes()).hexdigest()
+          ren_sha = hashlib.sha256((cli_dir / 'assets/@opentui/core-ios-arm64/libopentui.dylib').read_bytes()).hexdigest()
+          print('Built CLI SHA-256:', cli_sha, '(matches upstream pin:', cli_sha == base_pin['cli_sha256'], ')')
+          print('Built Renderer SHA-256:', ren_sha, '(matches upstream pin:', ren_sha == base_pin['renderer_sha256'], ')')
+          run_pin = dict(base_pin)
+          run_pin['node_package_sha256'] = manifest['external_pins']['node26']['deb_sha256']
+          run_pin['node_sha256'] = manifest['external_pins']['node26']['node_binary_sha256']
+          run_pin['node_package_version'] = manifest['external_pins']['node26']['version']
+          run_pin['cli_sha256'] = cli_sha
+          run_pin['renderer_sha256'] = ren_sha
+          run_pin['opencode_version'] = manifest['modules']['opencode-runtime']['package_version']
+          run_pin['experimental_label'] = manifest['release_tag']
+          pathlib.Path('.artifacts/run-pins.json').write_text(json.dumps(run_pin, indent=2) + '\n')
+          PY
+
+          node_deb=$(find .artifacts/node26 -maxdepth 1 -name 'node26_*_iphoneos-arm64.deb' -print -quit)
+          python3 scripts/package-dependent-node26.py \
+            --node-package "$node_deb" \
+            --cli .artifacts/cli \
+            --pin .artifacts/run-pins.json \
+            --output dist/rootless-raw
+          python3 scripts/check-macho-builtins.py .artifacts/cli/assets/@opentui/core-ios-arm64/libopentui.dylib
+          bash -n packaging/node26-dependent/opencode
+          bash -n packaging/rootless/usr/share/doc/opencode/device-smoke.sh
+
+          # Convert both Rootless .debs to RootHide (iphoneos-arm64e)
+          for deb in dist/rootless-raw/*.deb; do
+            python3 scripts/package-roothide.py "$deb" dist/roothide --pin .artifacts/run-pins.json
+          done
+
+          # Stage canonical Debian-named Rootless & RootHide outputs and verify byte identity of payloads
+          OC_VER=$(python3 -c "import json; print(json.load(open('.artifacts/run-pins.json'))['opencode_version'])")
+          mkdir -p dist/stage-rootless dist/stage-roothide dist/cmp-rl dist/cmp-rh
+          cp "$node_deb" dist/stage-rootless/
+          cp dist/rootless-raw/OpenCode-iOS-rootless-node26.deb "dist/stage-rootless/opencode_${OC_VER}_iphoneos-arm64.deb"
+          cp dist/roothide/*.deb dist/stage-roothide/
+
+          for d in dist/stage-rootless/*.deb; do dpkg-deb -x "$d" dist/cmp-rl; done
+          for d in dist/stage-roothide/*.deb; do dpkg-deb -x "$d" dist/cmp-rh; done
+          test ! -e dist/cmp-rh/var/jb
+          for f in usr/lib/node26/node usr/lib/opencode/cli/opencode.mjs usr/lib/opencode/cli/assets/@opentui/core-ios-arm64/libopentui.dylib; do
+            cmp "dist/cmp-rh/$f" "dist/cmp-rl/var/jb/$f"
+          done
+          (cd dist/stage-rootless && sha256sum *.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd dist/stage-roothide && sha256sum *.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opencode-rootless-arm64
+          path: modules/opencode-runtime/dist/stage-rootless/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opencode-roothide-arm64e
+          path: modules/opencode-runtime/dist/stage-roothide/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-windows-client:
+    name: Build & Verify Windows x64 Remote Client + LGPL FFmpeg Source (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg_cache
+        uses: actions/cache@v4
+        with:
+          path: .vcpkg-cache
+          key: windows-vcpkg-${{ hashFiles('modules/remote-visual/vcpkg.json', 'modules/remote-visual/tools/prepare_ffmpeg_port.py') }}
+          restore-keys: windows-vcpkg-
+
+      - name: Install pinned vcpkg and decoder-only FFmpeg overlay
+        working-directory: modules/remote-visual
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "${{ github.workspace }}/.vcpkg-cache", build-logs | Out-Null
+          git init .vcpkg
+          git -C .vcpkg remote add origin https://github.com/microsoft/vcpkg.git
+          git -C .vcpkg fetch --depth=1 origin 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C .vcpkg checkout --detach FETCH_HEAD
+          & ./.vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/prepare_ffmpeg_port.py .vcpkg .vcpkg-overlays
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Configure, compile, verify FSR signatures, CTest & Win32 GUI self-test
+        working-directory: modules/remote-visual
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A x64 -DIRB_BUILD_CLIENT=ON -DCMAKE_TOOLCHAIN_FILE="$pwd/.vcpkg/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_OVERLAY_PORTS="$pwd/.vcpkg-overlays" 2>&1 | Tee-Object build-logs/configure.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 2>&1 | Tee-Object build-logs/client-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/fetch_fsr_runtime.py build/client/windows/Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($amdDll in Get-ChildItem build/client/windows/Release/amd_fidelityfx_*.dll) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $amdDll.FullName
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Advanced Micro Devices') { throw 'AMD runtime signature validation failed' }
+          }
+          ctest --test-dir build -C Release --output-on-failure 2>&1 | Tee-Object build-logs/tests.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ui = Start-Process -FilePath "$pwd/build/client/windows/Release/iOSRemoteBridge.exe" -ArgumentList '--self-test-ui' -WindowStyle Hidden -Wait -PassThru
+          if ($ui.ExitCode -ne 0) { throw 'Win32 GUI startup failed' }
+
+      - name: Run H.264 decoder, TLS network & color range smoke checks
+        working-directory: modules/remote-visual
+        shell: pwsh
+        run: |
+          choco install ffmpeg --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ffmpeg = Get-ChildItem C:/ProgramData/chocolatey/lib/ffmpeg -Filter ffmpeg.exe -Recurse | Select-Object -First 1 -ExpandProperty FullName
+          & $ffmpeg -hide_banner -loglevel error -f lavfi -i color=red:s=64x64 -frames:v 1 -c:v libx264 -profile:v baseline -tune zerolatency -f h264 build/fixture.h264
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/client/windows/Release/decoder-smoke.exe build/fixture.h264 2>&1 | Tee-Object build-logs/decoder-test.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/native_smoke.py ./build/client/windows/Release/network-smoke.exe build/fixture.h264 2>&1 | Tee-Object build-logs/native-tls-test.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/generate_color_fixtures.py $ffmpeg build/color-fixtures
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/client/windows/Release/irb-color-check.exe build/color-fixtures/gray-full.h264 build/color-fixtures/gray-limited.h264 2>&1 | Tee-Object build-logs/color-decode-test.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage Windows client & LGPL-2.1 FFmpeg corresponding source
+        working-directory: modules/remote-visual
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/windows/licenses, dist/windows/diagnostics, dist/sources | Out-Null
+          Copy-Item build/client/windows/Release/iOSRemoteBridge.exe dist/windows/
+          Copy-Item build/client/windows/Release/irb-color-check.exe dist/windows/
+          Copy-Item build/client/windows/Release/irb-gpu-check.exe dist/windows/
+          Copy-Item build/client/windows/Release/irb-fsr-check.exe dist/windows/
+          Copy-Item build/color-fixtures/*.h264 dist/windows/diagnostics/
+          Copy-Item build/client/windows/Release/*.dll dist/windows/
+          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md dist/windows/licenses/
+          Copy-Item licenses/* dist/windows/licenses/
+          Copy-Item build/vcpkg_installed/x64-windows/share/ffmpeg,build/vcpkg_installed/x64-windows/share/openssl,build/vcpkg_installed/x64-windows/share/nlohmann-json dist/windows/licenses/ -Recurse
+          $meta = Get-Content -Raw .vcpkg/ports/ffmpeg/vcpkg.json | ConvertFrom-Json
+          $port = Get-Content -Raw .vcpkg/ports/ffmpeg/portfile.cmake
+          $expected = [regex]::Match($port, 'SHA512\s+([a-f0-9]{128})').Groups[1].Value
+          Invoke-WebRequest "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$($meta.version).tar.gz" -OutFile dist/sources/ffmpeg-original.tar.gz
+          $actual = (Get-FileHash dist/sources/ffmpeg-original.tar.gz -Algorithm SHA512).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw 'FFmpeg source archive hash mismatch' }
+          Copy-Item .vcpkg-overlays/ffmpeg dist/sources/vcpkg-ffmpeg-port -Recurse
+          Copy-Item tools/prepare_ffmpeg_port.py dist/sources/
+          Copy-Item build-logs/decoder-test.log dist/sources/FFMPEG-BUILD.txt
+          Copy-Item vcpkg.json dist/sources/
+          Copy-Item docs/CLIENT.md dist/windows/README.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-client-x64
+          path: modules/remote-visual/dist/windows/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-ffmpeg-corresponding-source
+          path: modules/remote-visual/dist/sources/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Save vcpkg binary cache on miss
+        uses: actions/cache/save@v4
+        if: always() && steps.vcpkg_cache.outputs.cache-hit != 'true'
+        with:
+          path: .vcpkg-cache
+          key: windows-vcpkg-${{ hashFiles('modules/remote-visual/vcpkg.json', 'modules/remote-visual/tools/prepare_ffmpeg_port.py') }}
+
+  verify-coordinated-bundles:
+    name: Coordinated 5-Deb Matrix, Dependencies, Conflicts, Permissions, Upgrade/Rollback & Release Assembly
+    needs:
+      - compliance-and-python-host
+      - swift-core-and-contracts
+      - build-personal-agent-ios
+      - build-control-api-ios
+      - build-remote-visual-ios
+      - package-opencode-debs
+      - build-opencode-cli-node18-fallback
+      - build-windows-client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: .ci-artifacts
+
+      - name: Stage separate Rootless (arm64) and RootHide (arm64e) 5-deb matrices
+        run: |
+          set -euo pipefail
+          mkdir -p stage/rootless-debs stage/roothide-debs stage/reports
+          cp .ci-artifacts/personal-agent-rootless-arm64/*.deb stage/rootless-debs/
+          cp .ci-artifacts/control-api-rootless-arm64/*.deb stage/rootless-debs/
+          cp .ci-artifacts/remote-visual-rootless-arm64/*.deb stage/rootless-debs/
+          cp .ci-artifacts/opencode-rootless-arm64/*.deb stage/rootless-debs/
+
+          cp .ci-artifacts/personal-agent-roothide-arm64e/*.deb stage/roothide-debs/
+          cp .ci-artifacts/control-api-roothide-arm64e/*.deb stage/roothide-debs/
+          cp .ci-artifacts/remote-visual-roothide-arm64e/*.deb stage/roothide-debs/
+          cp .ci-artifacts/opencode-roothide-arm64e/*.deb stage/roothide-debs/
+
+          ls -la stage/rootless-debs stage/roothide-debs
+
+      - name: Verify Rootless (iphoneos-arm64) 5-deb dependencies, conflicts, Mach-O, permissions, upgrade & rollback
+        run: |
+          python3 scripts/verify_bundle_matrix.py \
+            --scheme rootless \
+            --debs-dir stage/rootless-debs \
+            --require-macho \
+            --report-out stage/reports/verify-rootless.json
+
+      - name: Verify RootHide (iphoneos-arm64e) 5-deb dependencies, conflicts, Mach-O, permissions, upgrade & rollback
+        run: |
+          python3 scripts/verify_bundle_matrix.py \
+            --scheme roothide \
+            --debs-dir stage/roothide-debs \
+            --require-macho \
+            --report-out stage/reports/verify-roothide.json
+
+      - name: Assemble verified release ZIPs, IPAs, Windows client, SHA256SUMS & source commits
+        run: |
+          set -euo pipefail
+          RL_IPA=$(find .ci-artifacts/personal-agent-rootless-arm64 -maxdepth 1 -name '*.ipa' -print -quit)
+          RH_IPA=$(find .ci-artifacts/personal-agent-roothide-arm64e -maxdepth 1 -name '*.ipa' -print -quit)
+          python3 scripts/assemble_release_bundles.py \
+            --rootless-debs stage/rootless-debs \
+            --roothide-debs stage/roothide-debs \
+            --rootless-ipa "$RL_IPA" \
+            --roothide-ipa "$RH_IPA" \
+            --rootless-report stage/reports/verify-rootless.json \
+            --roothide-report stage/reports/verify-roothide.json \
+            --windows-client-dir .ci-artifacts/windows-client-x64 \
+            --windows-ffmpeg-source-dir .ci-artifacts/windows-ffmpeg-corresponding-source \
+            --output-dir dist/release
+
+          (cd dist/release && sha256sum -c SHA256SUMS.txt)
+          for z in dist/release/*Rootless*.zip dist/release/*RootHide*.zip; do
+            mkdir -p /tmp/zip-check
+            rm -rf /tmp/zip-check/*
+            unzip -q "$z" -d /tmp/zip-check
+            (cd /tmp/zip-check && sha256sum -c SHA256SUMS.txt)
+          done
+
+      - name: Write CI verification summary
+        run: |
+          {
+            echo "## iOS-Agent Unified CI Summary (UNVERIFIED ON DEVICE)"
+            echo ""
+            echo "### Release Asset Checksums"
+            echo '```'
+            cat dist/release/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-agent-release-staging
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-agent-verification-reports
+          path: stage/reports/
+          if-no-files-found: error
+          retention-days: 30

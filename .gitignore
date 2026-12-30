@@ -1,0 +1,57 @@
+# Build & packaging outputs
+build/
+dist/
+out/
+.build/
+.artifacts/
+.theos/
+.theos-toolchain/
+.vcpkg/
+.vcpkg-cache/
+.vcpkg-overlays/
+extracted-package/
+build-logs/
+upstream-src/
+node_modules/
+*.deb
+*.ipa
+*.xcarchive
+*.dSYM/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Swift / Xcode / CMake
+.swiftpm/
+DerivedData/
+*.xcodeproj/xcuserdata/
+CMakeCache.txt
+CMakeFiles/
+
+# Secrets, credentials, pairing data & local runtime state (NEVER commit)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+*.secret
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+credentials/
+device-config.json
+client-config.json
+/opencode.jsonc
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*~
+*.swp
