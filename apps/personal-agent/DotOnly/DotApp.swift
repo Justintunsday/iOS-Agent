@@ -94,7 +94,7 @@ private struct DotChat: View {
             HStack {
                 TextField("发给 Dot", text: $draft, axis: .vertical)
                     .lineLimit(1...5).padding(12).floatingGlassCapsule(interactive: false)
-                if session.busy || session.pendingID != nil {
+                if session.busy || session.hasPending {
                     Button("停止等待") { session.stop() }
                 } else {
                     Button {

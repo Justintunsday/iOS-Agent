@@ -18,6 +18,7 @@ xcrun swiftc -swift-version 6 -parse-as-library -D DOT_FIXTURE -I "$out/host" "$
 python3 Tests/DotOnly/fixture.py "$out/test"
 
 flags=(-sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios16.0 -O)
+export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
 compile "$out/ios" "${flags[@]}"
 app="$out/Payload/TutuDot.app"
 mkdir -p "$app" build/dot-only
@@ -38,7 +39,7 @@ with (app/'Info.plist').open('wb') as f:
 PY
 plutil -lint "$app/Info.plist"
 xcrun otool -L "$app/TutuDot" | tee "$out/deps"
-xcrun lipo -verify_arch arm64 "$app/TutuDot"
+xcrun lipo "$app/TutuDot" -verify_arch arm64
 if grep -Ei 'libroot|substrate|ellekit|/var/jb|/private/preboot' "$out/deps" ||
     strings "$app/TutuDot" | grep -Ei 'agentd|agent-execd|/var/jb|roothide|rootless|FlashExecutor' > "$out/blocked"; then
     echo 'Unexpected privileged dependency'; exit 1

@@ -38,7 +38,8 @@ final class DotSession: ObservableObject {
     private var client: DotsBridgeHTTPClient?
     private var submission: (text: String, key: String)?
     var endpoint: String { credentials?.endpoint ?? "" }
-    var canSend: Bool { connected && !busy && pendingID == nil && submission == nil }
+    var hasPending: Bool { pendingID != nil || submission != nil }
+    var canSend: Bool { connected && !busy && !hasPending }
 
     func configure(_ value: DotCredentials?) {
         if value != credentials {
