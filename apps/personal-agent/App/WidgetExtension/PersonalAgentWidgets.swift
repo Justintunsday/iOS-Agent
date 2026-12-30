@@ -1,6 +1,7 @@
 #if canImport(WidgetKit) && canImport(SwiftUI) && os(iOS)
 import WidgetKit
 import SwiftUI
+import UIKit
 import PersonalAgentWidgetShared
 import PersonalAgentAdapters
 
@@ -49,7 +50,23 @@ struct PersonalAgentIOS26WidgetBundle: WidgetBundle {
 }
 #endif
 
-// MARK: - 1. Home Screen & Lock Screen Status Widget (Privacy-Redacted, Spec §19.4, §22)
+private enum WidgetPalette {
+    static let surface = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? .systemBackground
+            : UIColor(red: 0.980, green: 0.980, blue: 0.980, alpha: 1.0)
+    })
+
+    static let badgeFill = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? .secondarySystemBackground
+            : UIColor(red: 0.949, green: 0.949, blue: 0.957, alpha: 1.0)
+    })
+
+    static let accentBlue = Color(red: 0.0, green: 0.60, blue: 1.0)
+}
+
+// MARK: - 1. Minimal Light Status Widget (1-2 glanceable items, lock-screen redacted)
 
 struct PersonalAgentStatusEntry: TimelineEntry {
     let date: Date
@@ -79,53 +96,47 @@ struct PersonalAgentStatusWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: PersonalAgentStatusEntry
 
+    private var primaryCountText: String {
+        if entry.snapshot.pendingApprovalCount > 0 {
+            return "\(entry.snapshot.pendingApprovalCount) 项待确认"
+        }
+        return "\(entry.snapshot.activeTaskCount) 项进行中"
+    }
+
     var body: some View {
         Group {
             switch family {
             case .accessoryRectangular:
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("个人助手", systemImage: "shield.lefthalf.filled")
-                        .font(.caption.bold())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(primaryCountText)
+                        .font(.caption.weight(.semibold).monospacedDigit())
                     Text(entry.snapshot.lockScreenSafeText)
                         .font(.caption2)
-                        .lineLimit(2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             default:
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .foregroundStyle(.indigo)
-                        Text("个人助手")
-                            .font(.headline)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: entry.snapshot.pendingApprovalCount > 0 ? "hand.raised" : "bubble.left")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(entry.snapshot.pendingApprovalCount > 0 ? WidgetPalette.accentBlue : Color.primary)
+                            .frame(width: 28, height: 28)
+                            .background(WidgetPalette.badgeFill, in: Circle())
                         Spacer()
-                        if entry.snapshot.pendingApprovalCount > 0 {
-                            Text("\(entry.snapshot.pendingApprovalCount) 待确认")
-                                .font(.caption2.bold())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.2))
-                                .foregroundStyle(.orange)
-                                .clipShape(Capsule())
-                        }
+                        Text(primaryCountText)
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(entry.snapshot.pendingApprovalCount > 0 ? WidgetPalette.accentBlue : Color.secondary)
                     }
-
-                    Text(entry.snapshot.lockScreenSafeText)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
 
                     Spacer(minLength: 0)
 
-                    HStack(spacing: 12) {
-                        Label("\(entry.snapshot.activeTaskCount) 任务", systemImage: "checklist")
-                        if entry.snapshot.waitingDotTaskCount > 0 {
-                            Label("\(entry.snapshot.waitingDotTaskCount) Dot", systemImage: "cloud")
-                        }
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    Text(entry.snapshot.lockScreenSafeText)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
                 }
-                .padding(4)
+                .padding(2)
             }
         }
         .modifier(WidgetContainerBackgroundCompat())
@@ -136,9 +147,11 @@ struct PersonalAgentStatusWidgetView: View {
 private struct WidgetContainerBackgroundCompat: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
-            content.containerBackground(.fill.tertiary, for: .widget)
+            content.containerBackground(WidgetPalette.surface, for: .widget)
         } else {
-            content.padding()
+            content
+                .padding()
+                .background(WidgetPalette.surface)
         }
     }
 }
@@ -150,13 +163,13 @@ struct PersonalAgentStatusWidget: Widget {
         StaticConfiguration(kind: kind, provider: PersonalAgentStatusProvider()) { entry in
             PersonalAgentStatusWidgetView(entry: entry)
         }
-        .configurationDisplayName("个人助手状态")
-        .description("只读显示活跃任务与待确认计数（锁屏已脱敏，不含私密正文）。")
+        .configurationDisplayName("Personal 状态")
+        .description("简洁显示待确认与进行中任务计数（锁屏已脱敏）。")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }
 
-// MARK: - 2. Task & Approval Live Activity (Dynamic Island + Lock Screen, Spec §19.4, §22)
+// MARK: - 2. Minimal Task & Approval Live Activity (Dynamic Island + Lock Screen)
 
 #if canImport(ActivityKit)
 @available(iOS 16.1, *)
@@ -164,66 +177,59 @@ struct PersonalAgentTaskLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: PersonalAgentTaskAttributes.self) { context in
             HStack(spacing: 12) {
-                Image(systemName: context.state.pendingApprovalsCount > 0 ? "hand.raised.fill" : "waveform.path.ecg")
-                    .font(.title3)
-                    .foregroundStyle(context.state.pendingApprovalsCount > 0 ? .orange : .indigo)
+                Image(systemName: context.state.pendingApprovalsCount > 0 ? "hand.raised" : "bubble.left")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(context.state.pendingApprovalsCount > 0 ? WidgetPalette.accentBlue : Color.primary)
+                    .frame(width: 34, height: 34)
+                    .background(WidgetPalette.badgeFill, in: Circle())
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text("个人助手 · \(context.state.stateLabel)")
-                            .font(.subheadline.bold())
-                        Spacer()
-                        Text(context.attributes.executorLabel)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.state.stateLabel)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
                     Text(context.state.lockScreenSafeSummary)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
                 }
+
+                Spacer(minLength: 8)
+
+                Text("\(max(context.state.pendingApprovalsCount, context.state.activeTasksCount))")
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(.primary)
             }
             .padding()
+            .activityBackgroundTint(WidgetPalette.surface)
             .widgetURL(URL(string: context.state.pendingApprovalsCount > 0 ? "personalagent://approvals" : "personalagent://tasks"))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(context.state.stateLabel, systemImage: context.state.pendingApprovalsCount > 0 ? "hand.raised.fill" : "shield.lefthalf.filled")
-                        .font(.caption.bold())
-                        .foregroundStyle(context.state.pendingApprovalsCount > 0 ? .orange : .indigo)
+                    Label(context.state.stateLabel, systemImage: context.state.pendingApprovalsCount > 0 ? "hand.raised" : "bubble.left")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text("\(context.state.activeTasksCount) 任务")
+                    Text("\(context.state.activeTasksCount) 项")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                DynamicIslandExpandedRegion(.center) {
+                DynamicIslandExpandedRegion(.bottom) {
                     Text(context.state.lockScreenSafeSummary)
                         .font(.caption)
-                        .lineLimit(2)
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
-                        Text("执行器：\(context.attributes.executorLabel)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if context.state.pendingApprovalsCount > 0 {
-                            Text("打开 App 确认")
-                                .font(.caption2.bold())
-                                .foregroundStyle(.orange)
-                        }
-                    }
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             } compactLeading: {
-                Image(systemName: context.state.pendingApprovalsCount > 0 ? "hand.raised.fill" : "shield.lefthalf.filled")
-                    .foregroundStyle(context.state.pendingApprovalsCount > 0 ? .orange : .indigo)
+                Image(systemName: context.state.pendingApprovalsCount > 0 ? "hand.raised" : "bubble.left")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(context.state.pendingApprovalsCount > 0 ? WidgetPalette.accentBlue : Color.primary)
             } compactTrailing: {
                 Text("\(max(context.state.pendingApprovalsCount, context.state.activeTasksCount))")
-                    .font(.caption2.monospacedDigit().bold())
+                    .font(.caption2.monospacedDigit().weight(.semibold))
             } minimal: {
-                Image(systemName: "shield.lefthalf.filled")
-                    .foregroundStyle(context.state.pendingApprovalsCount > 0 ? .orange : .indigo)
+                Image(systemName: context.state.pendingApprovalsCount > 0 ? "hand.raised" : "bubble.left")
+                    .font(.system(size: 12, weight: .medium))
             }
             .widgetURL(URL(string: context.state.pendingApprovalsCount > 0 ? "personalagent://approvals" : "personalagent://tasks"))
         }
@@ -231,7 +237,7 @@ struct PersonalAgentTaskLiveActivity: Widget {
 }
 #endif
 
-// MARK: - 3. iOS 26 AlarmKit Countdown / Paused Live Activity (Spec §8.2)
+// MARK: - 3. iOS 26 AlarmKit Countdown / Paused Live Activity (Weak-Linked Preserved)
 
 #if PERSONAL_AGENT_IOS26 && canImport(AlarmKit)
 @available(iOS 26.0, *)
@@ -239,49 +245,50 @@ struct PersonalAgentAlarmLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AlarmAttributes<PersonalAgentAlarmMetadata>.self) { context in
             HStack(spacing: 12) {
-                Image(systemName: "alarm.fill")
-                    .font(.title2)
-                    .foregroundStyle(context.attributes.tintColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.attributes.metadata?.label ?? "个人助手闹钟")
-                        .font(.headline)
-                    Text("助手独立闹钟（AlarmKit）")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Image(systemName: "alarm")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 34, height: 34)
+                    .background(WidgetPalette.badgeFill, in: Circle())
+
+                Text(context.attributes.metadata?.label ?? "闹钟")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
                 Spacer()
+
                 PersonalAgentAlarmTimeLabel(state: context.state)
-                    .font(.title3.monospacedDigit().bold())
+                    .font(.title3.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.primary)
             }
             .padding()
+            .activityBackgroundTint(WidgetPalette.surface)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: "alarm.fill")
-                        .foregroundStyle(context.attributes.tintColor)
+                    Image(systemName: "alarm")
+                        .font(.system(size: 15, weight: .medium))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     PersonalAgentAlarmTimeLabel(state: context.state)
                         .font(.headline.monospacedDigit())
                 }
-                DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.metadata?.label ?? "个人助手闹钟")
-                        .font(.subheadline.bold())
-                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text("个人助手 AlarmKit 提醒")
-                        .font(.caption2)
+                    Text(context.attributes.metadata?.label ?? "闹钟")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             } compactLeading: {
-                Image(systemName: "alarm.fill")
-                    .foregroundStyle(context.attributes.tintColor)
+                Image(systemName: "alarm")
+                    .font(.system(size: 12, weight: .medium))
             } compactTrailing: {
                 PersonalAgentAlarmTimeLabel(state: context.state)
                     .font(.caption2.monospacedDigit())
             } minimal: {
-                Image(systemName: "alarm.fill")
-                    .foregroundStyle(context.attributes.tintColor)
+                Image(systemName: "alarm")
+                    .font(.system(size: 12, weight: .medium))
             }
             .keylineTint(context.attributes.tintColor)
         }

@@ -3,131 +3,219 @@ import SwiftUI
 import UIKit
 import PersonalAgentContracts
 
-/// Renders user and assistant chat messages with Markdown, provenance badge, and copy support (Spec §12.4, §22.1).
+/// Native iMessage-style message bubbles without AI-console headers, repeated avatars, or inline toolbars.
 struct MessageRowView: View, Equatable {
     let message: MessageRecord
+    let maxBubbleWidth: CGFloat
+    let statusText: String?
+
+    private var isUser: Bool { message.source == .user }
+
+    private var trimmedText: String {
+        message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isShortCircularReply: Bool {
+        isUser && !trimmedText.contains("\n") && trimmedText.count <= 4
+    }
+
+    private var isSingleLineCapsule: Bool {
+        isUser && !trimmedText.contains("\n") && trimmedText.count <= 20
+    }
 
     var body: some View {
-        VStack(alignment: message.source == .user ? .trailing : .leading, spacing: 8) {
-            if message.source == .user {
-                HStack {
-                    Spacer(minLength: 40)
-                    MarkdownMessage(text: message.content, fillsWidth: false)
-                        .equatable()
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .foregroundStyle(.primary)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .contextMenu {
-                            Button { UIPasteboard.general.string = message.content } label: {
-                                Label("复制原文", systemImage: "doc.on.doc")
-                            }
-                        }
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Label(sourceTitle, systemImage: sourceSymbol)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button { UIPasteboard.general.string = message.content } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.footnote)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("复制回复")
-                }
-
-                MarkdownMessage(text: message.content)
-                    .equatable()
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+            if isUser {
+                userBubble
                     .contextMenu {
-                        Button { UIPasteboard.general.string = message.content } label: {
-                            Label("复制回复", systemImage: "doc.on.doc")
+                        Button {
+                            UIPasteboard.general.string = message.content
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
                         }
                     }
 
-                if let attribution = message.attribution {
-                    Text(attribution.summaryBadge)
+                if let statusText, !statusText.isEmpty {
+                    Text(statusText)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
-                        .accessibilityLabel("执行来源：\(attribution.summaryBadge)")
+                        .padding(.trailing, 6)
                 }
+            } else {
+                agentBubble
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = message.content
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+                        if let attribution = message.attribution {
+                            Button {
+                                UIPasteboard.general.string = attribution.summaryBadge
+                            } label: {
+                                Label(attribution.summaryBadge, systemImage: "info.circle")
+                            }
+                        }
+                    }
             }
         }
-        .frame(maxWidth: .infinity, alignment: message.source == .user ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
     }
 
-    private var sourceTitle: String {
-        switch message.source {
-        case .flash: return "Personal Agent · Flash"
-        case .tool: return "Personal Agent · 本机执行"
-        case .dot: return "Personal Agent · Dot"
-        case .opencode: return "Personal Agent · OpenCode"
-        case .codex: return "Personal Agent · Codex"
-        case .approval: return "权限确认"
-        case .proactive: return "主动服务"
-        default: return "Personal Agent"
+    @ViewBuilder
+    private var userBubble: some View {
+        if isShortCircularReply {
+            Text(trimmedText)
+                .font(.body)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(AgentPalette.userBubble, in: Capsule())
+        } else if isSingleLineCapsule {
+            Text(trimmedText)
+                .font(.body)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(AgentPalette.userBubble, in: Capsule())
+                .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+        } else {
+            Text(message.content)
+                .font(.body)
+                .lineSpacing(3)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 11)
+                .background(
+                    AgentPalette.userBubble,
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                )
+                .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
         }
     }
 
-    private var sourceSymbol: String {
-        switch message.source {
-        case .tool: return "checkmark.shield"
-        case .approval: return "hand.raised"
-        case .proactive: return "bell.badge"
-        default: return "sparkles"
-        }
+    private var agentBubble: some View {
+        MarkdownMessage(text: message.content, fillsWidth: false)
+            .equatable()
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
+            .background(
+                AgentPalette.agentBubble,
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+            )
+            .frame(maxWidth: maxBubbleWidth, alignment: .leading)
     }
 }
 
-/// Inline task progress card matching Spec §22.2 layout.
-struct InlineTaskCardView: View {
-    let task: TaskRecord
-    let onCancel: () -> Void
+/// Live streaming reply bubble matching standard Agent bubble chrome.
+struct StreamingBubbleView: View {
+    let text: String
+    let maxBubbleWidth: CGFloat
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(task.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Spacer()
-                Text(task.state.rawValue)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(statusColor)
-            }
-            if let summary = task.summary, !summary.isEmpty {
-                Text(summary)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if !task.state.isTerminal {
-                HStack {
-                    Text("执行器：\(task.executor.rawValue)")
-                        .font(.caption2)
+        MarkdownMessage(text: text, fillsWidth: false)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
+            .background(
+                AgentPalette.agentBubble,
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+            )
+            .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Unified embedded action / confirmation / setup card matching Agent bubble tone (24pt radius + white capsule CTA).
+struct InlineActionCardView: View {
+    let symbol: String
+    let title: String
+    let subtitle: String
+    let buttonTitle: String
+    let maxWidth: CGFloat
+    let action: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        AgentPalette.elevatedSurface,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .shadow(color: AgentPalette.softShadow, radius: 4, x: 0, y: 1)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("取消", role: .destructive, action: onCancel)
-                        .font(.caption.weight(.medium))
+                        .lineLimit(2)
                 }
+                Spacer(minLength: 0)
             }
+
+            Button(action: action) {
+                Text(buttonTitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(AgentPalette.elevatedSurface, in: Capsule())
+            }
+            .buttonStyle(.plain)
         }
-        .padding(14)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(16)
+        .background(
+            AgentPalette.agentBubble,
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .frame(maxWidth: maxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Embedded active-task card styled with the unified rounded light-gray action card language.
+struct InlineTaskCardView: View {
+    let task: TaskRecord
+    let maxWidth: CGFloat
+    let onCancel: () -> Void
+
+    private var subtitleText: String {
+        if let summary = task.summary, !summary.isEmpty {
+            return summary
+        }
+        return "\(task.state.rawValue) · \(task.executor.rawValue)"
     }
 
-    private var statusColor: Color {
+    var body: some View {
+        InlineActionCardView(
+            symbol: taskSymbol,
+            title: task.title,
+            subtitle: subtitleText,
+            buttonTitle: task.state.isTerminal ? "已完成" : "取消任务",
+            maxWidth: maxWidth,
+            action: {
+                if !task.state.isTerminal {
+                    onCancel()
+                }
+            }
+        )
+    }
+
+    private var taskSymbol: String {
         switch task.state {
-        case .succeeded: return .green
-        case .failed, .cancelled: return .red
-        case .awaitingApproval, .unknown, .partial: return .orange
-        default: return .accentColor
+        case .succeeded: return "checkmark.circle"
+        case .awaitingApproval: return "hand.raised"
+        case .unknown, .partial: return "questionmark.circle"
+        case .failed, .cancelled: return "xmark.circle"
+        default: return "clock"
         }
     }
 }

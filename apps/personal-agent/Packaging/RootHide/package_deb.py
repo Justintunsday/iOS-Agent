@@ -8,6 +8,8 @@ Supports:
 Adapted from opencode-ios deterministic ar/tar.xz packaging conventions.
 Never depends on node26, opencode, or codex (Spec §6.2).
 """
+from __future__ import annotations
+
 import argparse
 import hashlib
 import io

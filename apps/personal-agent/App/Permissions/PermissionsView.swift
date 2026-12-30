@@ -1,4 +1,4 @@
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
 import PersonalAgentContracts
 
@@ -12,30 +12,65 @@ struct ApprovalConfirmationSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            List {
                 Section {
-                    Label(approval.title, systemImage: "hand.raised.fill")
-                        .font(.headline)
-                        .foregroundStyle(.orange)
-                    LabeledContent("风险等级", value: approval.riskLevel.rawValue)
-                    LabeledContent("目标资源", value: approval.targetResource)
-                    LabeledContent("操作名称", value: approval.operation)
+                    HStack(spacing: 12) {
+                        Image(systemName: "hand.raised")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 42, height: 42)
+                            .background(AgentPalette.iconBacking, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(approval.title)
+                                .font(.headline)
+                            Text("\(approval.targetResource) · \(approval.riskLevel.rawValue)")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    LabeledContent("操作", value: approval.operation)
+                    LabeledContent("影响", value: approval.impactDescription)
                 }
-                Section("实际影响说明") {
-                    Text(approval.impactDescription).font(.body)
-                }
-                Section("规范化参数（单次授权绑定）") {
+
+                Section("参数") {
                     Text(approval.normalizedParamsJSON)
                         .font(.system(.footnote, design: .monospaced))
                         .textSelection(.enabled)
                 }
+
                 Section {
-                    Button("本人确认，本次允许") { decide(approve: true) }
-                        .fontWeight(.semibold)
-                    Button("拒绝，不执行", role: .destructive) { decide(approve: false) }
+                    Button {
+                        decide(approve: true)
+                    } label: {
+                        Text("确认允许")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(AgentPalette.userBubble, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+
+                    Button(role: .destructive) {
+                        decide(approve: false)
+                    } label: {
+                        Text("拒绝")
+                            .font(.body.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(AgentPalette.agentBubble, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
                 .disabled(submitting)
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(AgentPalette.canvas)
             .navigationTitle("操作确认")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -74,7 +109,7 @@ struct PermissionsView: View {
                     ForEach(store.pendingApprovals) { req in
                         Button { activeApproval = req } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(req.title).font(.body.weight(.medium))
+                                Text(req.title).font(.body.weight(.medium)).foregroundStyle(.primary)
                                 Text("\(req.operation) · \(req.riskLevel.rawValue)")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -83,17 +118,17 @@ struct PermissionsView: View {
                 }
             }
 
-            Section("云模型外发授权（Spec §14.1）") {
+            Section("外部模型外发授权") {
                 let grants = store.permissions?.providerAuthorizations ?? []
                 if grants.isEmpty {
-                    Text("尚未授权任何外部模型提供商").font(.footnote).foregroundStyle(.secondary)
+                    Text("尚未授权外部模型提供商").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     ForEach(grants) { grant in
                         VStack(alignment: .leading, spacing: 6) {
                             Text("\(grant.providerID) / \(grant.modelID)").font(.body.weight(.medium))
                             Text("范围：\(grant.allowedCategories.map(\.rawValue).sorted().joined(separator: ", "))")
                                 .font(.caption).foregroundStyle(.secondary)
-                            Button("撤销该提供商授权", role: .destructive) {
+                            Button("撤销授权", role: .destructive) {
                                 Task { await store.revokePermission(id: grant.id, kind: "provider_authorization") }
                             }
                             .font(.caption)
@@ -103,16 +138,17 @@ struct PermissionsView: View {
                 }
             }
 
-            Section("低风险预授权规则（P1，Spec §17.6）") {
+            Section("预授权规则") {
                 let rules = store.permissions?.preAuthorizations ?? []
                 if rules.isEmpty {
-                    Text("暂无预授权规则（所有写入将逐次请求本人确认）").font(.footnote).foregroundStyle(.secondary)
+                    Text("暂无预授权规则").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     ForEach(rules) { rule in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("\(rule.operation) → \(rule.targetResource)").font(.body.weight(.medium))
-                            Text("时段 \(rule.activeStartHour):00–\(rule.activeEndHour):00 · 锁屏执行：\(rule.allowWhileLocked ? "允许" : "禁止") · 每日上限 \(rule.maxExecutionsPerDay)")
-                                .font(.caption).foregroundStyle(.secondary)
+                            Text("\(rule.operation) · \(rule.targetResource)").font(.body.weight(.medium))
+                            Text("时段 \(rule.activeStartHour):00–\(rule.activeEndHour):00 · 锁屏\(rule.allowWhileLocked ? "允许" : "禁止") · 上限 \(rule.maxExecutionsPerDay) 次/日")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                             Button("立即撤销", role: .destructive) {
                                 Task { await store.revokePermission(id: rule.id, kind: "pre_authorization") }
                             }
@@ -123,10 +159,10 @@ struct PermissionsView: View {
                 }
             }
 
-            Section("近期安全审计记录") {
+            Section("近期审计记录") {
                 let audits = store.permissions?.recentAuditEvents ?? []
                 if audits.isEmpty {
-                    Text("暂无审计日志").font(.footnote).foregroundStyle(.secondary)
+                    Text("暂无审计记录").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     ForEach(audits.prefix(25)) { ev in
                         VStack(alignment: .leading, spacing: 4) {
@@ -142,6 +178,8 @@ struct PermissionsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(AgentPalette.canvas)
         .navigationTitle("权限与审计")
         .refreshable { await store.loadPermissions() }
         .sheet(item: $activeApproval) { ApprovalConfirmationSheet(approval: $0) }

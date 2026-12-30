@@ -1,159 +1,193 @@
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
 import PersonalAgentContracts
 
-/// iOS 26 Liquid Glass Composer adapted from BridgeChat v0.5.0 with optional routing preference toggles (Spec §22.1, §22.3).
-/// Default chat requires ZERO manual agent selection; preferences only hint routing and NEVER override policy.
+/// Floating pure-white capsule input bar matching native iMessage proportions.
+/// Left `+` button, center borderless input, right microphone icon, and blue circular upward send arrow when non-empty.
 @MainActor
 struct ComposerView: View {
     @EnvironmentObject private var store: AgentAppStore
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Binding var showingAttachmentMenu: Bool
     @FocusState private var composing: Bool
+
     let onSend: () -> Void
+    let onMicTap: () -> Void
+
+    private var hasText: Bool {
+        !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private var canSend: Bool {
-        store.connected && !store.sending && !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        store.connected && !store.sending && hasText
     }
 
-    private var activePreferenceBadge: String? {
-        if store.preferences.localOnly { return "仅本机" }
-        if store.preferences.preferDot { return "偏好 Dot" }
-        if store.preferences.preferCodex { return "偏好 Codex" }
-        if store.preferences.requestComplexLocalOperation { return "复杂本机" }
-        if store.preferences.doNotSaveMemory { return "不存记忆" }
-        return nil
-    }
-
-    @ViewBuilder
     var body: some View {
-#if PERSONAL_AGENT_IOS26
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 8) { controls }
-        } else {
-            controls
-        }
-#else
-        controls
-#endif
-    }
-
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let badge = activePreferenceBadge {
-                HStack(spacing: 8) {
-                    Label("偏好：\(badge)（不突破权限限制）", systemImage: "slider.horizontal.3")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("重置") {
-                        store.preferences = MessageRoutingPreferences()
+        GlassContainerCompat(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        showingAttachmentMenu.toggle()
                     }
-                    .font(.caption)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 19, weight: .regular))
+                        .foregroundStyle(.primary)
+                        .rotationEffect(.degrees(showingAttachmentMenu ? 45 : 0))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
                 }
-            }
+                .buttonStyle(.plain)
+                .accessibilityLabel("附件与选项")
 
-            inputRow
-        }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 12)
-        .frame(maxWidth: 720)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var preferenceMenu: some View {
-        Menu {
-            Toggle("仅本机处理", isOn: $store.preferences.localOnly)
-            Toggle("不保存本次记忆", isOn: $store.preferences.doNotSaveMemory)
-            Divider()
-            Toggle("偏好交给 Dot（Phase 3）", isOn: $store.preferences.preferDot)
-            Toggle("偏好交给 Codex（Phase 5）", isOn: $store.preferences.preferCodex)
-            Toggle("请求复杂本地操作（Phase 4）", isOn: $store.preferences.requestComplexLocalOperation)
-        } label: {
-            Image(systemName: "plus")
-                .font(.body.weight(.semibold))
-                .frame(minWidth: 36, minHeight: 36)
-        }
-        .modifier(GlassActionChipAppearance())
-        .accessibilityLabel("附加路由与隐私选项")
-    }
-
-    private var draftField: some View {
-        TextField("输入消息……", text: $store.draft, axis: .vertical)
-            .font(.body)
-            .lineLimit(1...5)
-            .focused($composing)
-            .accessibilityIdentifier("personal_agent.composer.draft")
-            .task(id: store.draft) {
-                do { try await Task.sleep(nanoseconds: 400_000_000) }
-                catch { return }
-                if !Task.isCancelled { store.saveDraft() }
-            }
-    }
-
-    @ViewBuilder
-    private var inputRow: some View {
-#if PERSONAL_AGENT_IOS26
-        if #available(iOS 26.0, *) {
-            HStack(alignment: .bottom, spacing: 10) {
-                preferenceMenu
-                draftField
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 28))
-                Button(action: triggerSend) {
-                    if store.sending {
-                        ProgressView().frame(minWidth: 22, minHeight: 22)
-                    } else {
-                        Image(systemName: "arrow.up")
-                            .font(.body.weight(.semibold))
-                            .frame(minWidth: 22, minHeight: 22)
+                TextField("发消息", text: $store.draft, axis: .vertical)
+                    .font(.body)
+                    .lineLimit(1...5)
+                    .focused($composing)
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier("personal_agent.composer.draft")
+                    .task(id: store.draft) {
+                        do { try await Task.sleep(nanoseconds: 400_000_000) }
+                        catch { return }
+                        if !Task.isCancelled { store.saveDraft() }
                     }
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .disabled(!canSend)
-                .accessibilityLabel("发送消息")
-                .accessibilityIdentifier("personal_agent.composer.send")
-            }
-        } else {
-            legacyInputRow
-        }
-#else
-        legacyInputRow
-#endif
-    }
 
-    private var legacyInputRow: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            preferenceMenu
-            HStack(alignment: .bottom, spacing: 4) {
-                draftField.padding(.leading, 14).padding(.vertical, 12)
-                Button(action: triggerSend) {
-                    Group {
-                        if store.sending {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.title)
-                                .foregroundStyle(canSend ? Color.accentColor : Color(.tertiaryLabel))
+                Button(action: onMicTap) {
+                    Image(systemName: "mic")
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(.primary)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("语音输入")
+
+                if hasText || store.sending {
+                    Button(action: triggerSend) {
+                        ZStack {
+                            Circle()
+                                .fill(canSend ? AgentPalette.userBubble : AgentPalette.userBubble.opacity(0.45))
+                                .frame(width: 34, height: 34)
+
+                            if store.sending {
+                                ProgressView()
+                                    .tint(.white)
+                                    .scaleEffect(0.75)
+                            } else {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
                         }
                     }
-                    .frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .transition(.scale(scale: 0.72).combined(with: .opacity))
+                    .accessibilityLabel("发送消息")
+                    .accessibilityIdentifier("personal_agent.composer.send")
                 }
-                .buttonStyle(.borderless)
-                .disabled(!canSend)
-                .accessibilityLabel("发送消息")
-                .accessibilityIdentifier("personal_agent.composer.send")
             }
-            .padding(.trailing, 2)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
+            .padding(.vertical, 7)
+            .floatingComposerSurface(cornerRadius: 26)
+            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: hasText)
         }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
+        .frame(maxWidth: 700)
+        .frame(maxWidth: .infinity)
     }
 
     private func triggerSend() {
         onSend()
         Task { await store.sendCurrentDraft() }
+    }
+}
+
+/// Floating frosted-glass attachment popover anchored directly above the `+` button.
+@MainActor
+struct AttachmentPopoverMenu: View {
+    @EnvironmentObject private var store: AgentAppStore
+    let onPickCamera: () -> Void
+    let onPickPhotos: () -> Void
+    let onPickFiles: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            menuRow(symbol: "camera", title: "相机", action: onPickCamera)
+            menuRow(symbol: "photo", title: "照片", action: onPickPhotos)
+            menuRow(symbol: "paperclip", title: "文件", action: onPickFiles)
+
+            Divider()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+
+            toggleRow(
+                symbol: "lock",
+                title: "仅本机处理",
+                isOn: $store.preferences.localOnly
+            )
+            toggleRow(
+                symbol: "eye.slash",
+                title: "不保存记忆",
+                isOn: $store.preferences.doNotSaveMemory
+            )
+        }
+        .padding(12)
+        .frame(width: 236)
+        .floatingGlassPopover(cornerRadius: 28)
+    }
+
+    private func menuRow(symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(.primary)
+                    .frame(width: 40, height: 40)
+                    .background(AgentPalette.iconBacking, in: Circle())
+
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+
+                Spacer()
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggleRow(symbol: String, title: String, isOn: Binding<Bool>) -> some View {
+        Button {
+            isOn.wrappedValue.toggle()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isOn.wrappedValue ? AgentPalette.userBubble : Color.primary)
+                    .frame(width: 34, height: 34)
+                    .background(AgentPalette.iconBacking, in: Circle())
+
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                if isOn.wrappedValue {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AgentPalette.userBubble)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 #endif

@@ -1,41 +1,46 @@
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
 import PersonalAgentContracts
 
 @MainActor
 struct ConversationsView: View {
     @EnvironmentObject private var store: AgentAppStore
+    var onOpenConversation: ((ConversationRecord?) -> Void)? = nil
 
     var body: some View {
         List {
             if store.conversations.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Image(systemName: "bubble.left.and.bubble.right")
-                        .font(.largeTitle)
+                        .font(.system(size: 26, weight: .regular))
                         .foregroundStyle(.secondary)
                     Text("暂无历史会话")
-                        .font(.headline)
-                    Text("在“对话”页发起消息后，会自动通过 SQLite WAL 持久化保存。")
+                        .font(.subheadline.weight(.medium))
+                    Text("发起消息后会自动保存在本机。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
+                .listRowBackground(Color.clear)
             } else {
                 ForEach(store.conversations) { conversation in
                     Button {
-                        store.openConversation(conversation)
+                        if let onOpenConversation {
+                            onOpenConversation(conversation)
+                        } else {
+                            store.openConversation(conversation)
+                        }
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline) {
                                 Text(conversation.title)
-                                    .font(.body.weight(.semibold))
+                                    .font(.body.weight(.medium))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(2)
+                                    .lineLimit(1)
                                 Spacer()
                                 Text(conversation.updatedAt, style: .relative)
-                                    .font(.caption)
+                                    .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
                             if let summary = conversation.summary, !summary.isEmpty {
@@ -45,15 +50,17 @@ struct ConversationsView: View {
                                     .lineLimit(2)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 3)
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("会话历史")
-        .searchable(text: $store.searchQuery, prompt: "搜索历史对话")
+        .scrollContentBackground(.hidden)
+        .background(AgentPalette.canvas)
+        .navigationTitle("会话")
+        .searchable(text: $store.searchQuery, prompt: "搜索会话")
         .task(id: store.searchQuery) {
             do { try await Task.sleep(nanoseconds: 250_000_000) }
             catch { return }

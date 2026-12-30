@@ -5,7 +5,7 @@ import UIKit
 import PersonalAgentMarkdown
 #endif
 
-/// Native SwiftUI Markdown renderer adapted from BridgeChat v0.5.0 (`codex/bridgechat-markdown`).
+/// Native SwiftUI Markdown renderer harmonized for light chat bubbles.
 struct MarkdownMessage: View, Equatable {
     let text: String
     var fillsWidth = true
@@ -24,7 +24,7 @@ private struct MarkdownBlocks: View {
     var fillsWidth = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(blocks) { MarkdownBlockView(block: $0) }
         }
         .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
@@ -45,11 +45,11 @@ private struct MarkdownBlockView: View {
         case .code(let language):
             MarkdownCodeBlock(code: block.plainText, language: language)
         case .quote:
-            MarkdownBlocks(blocks: block.children)
+            MarkdownBlocks(blocks: block.children, fillsWidth: false)
                 .foregroundStyle(.secondary)
-                .padding(.leading, 16)
+                .padding(.leading, 12)
                 .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 2).fill(.tertiary).frame(width: 3)
+                    RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.35)).frame(width: 2.5)
                 }
         case .orderedList:
             MarkdownList(items: block.children, ordered: true)
@@ -58,21 +58,23 @@ private struct MarkdownBlockView: View {
         case .table(let columns):
             MarkdownTable(rows: block.children, alignments: columns)
         case .rule:
-            Divider().padding(.vertical, 4)
+            Divider().padding(.vertical, 2)
         case .paragraph, .item, .row, .cell:
             if block.children.isEmpty {
-                Text(block.content).font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                Text(block.content)
+                    .font(.body)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
-                MarkdownBlocks(blocks: block.children)
+                MarkdownBlocks(blocks: block.children, fillsWidth: false)
             }
         }
     }
 
     private func headingFont(_ level: Int) -> Font {
         switch level {
-        case 1: return .title2.weight(.semibold)
-        case 2: return .title3.weight(.semibold)
-        case 3: return .headline
+        case 1: return .title3.weight(.semibold)
+        case 2: return .headline
         default: return .subheadline.weight(.semibold)
         }
     }
@@ -81,16 +83,16 @@ private struct MarkdownBlockView: View {
 private struct MarkdownList: View {
     let items: [MarkdownBlock]
     let ordered: Bool
-    @ScaledMetric(relativeTo: .body) private var markerWidth: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var markerWidth: CGFloat = 18
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(items) { item in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     marker(item)
                         .frame(minWidth: markerWidth, alignment: .leading)
                         .accessibilityHidden(true)
-                    MarkdownBlocks(blocks: item.children)
+                    MarkdownBlocks(blocks: item.children, fillsWidth: false)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(itemLabel(item))
@@ -105,13 +107,16 @@ private struct MarkdownList: View {
 
     @ViewBuilder
     private func marker(_ item: MarkdownBlock) -> some View {
-        HStack(spacing: 6) {
-            if ordered { Text("\(ordinal(item)).") }
+        HStack(spacing: 4) {
+            if ordered {
+                Text("\(ordinal(item)).").monospacedDigit()
+            }
             if case .item(_, let checked?) = item.kind {
-                Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(checked ? Color.accentColor : Color.secondary)
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(checked ? AgentPalette.userBubble : Color.secondary)
             } else if !ordered {
-                Text("•")
+                Text("·").fontWeight(.semibold)
             }
         }
         .font(.body)
@@ -139,23 +144,27 @@ private struct MarkdownCodeBlock: View {
                     UIPasteboard.general.string = code
                     copied = true
                 } label: {
-                    Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.caption)
-                        .frame(minHeight: 44)
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 32, minHeight: 32)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(copied ? "代码已复制" : "复制代码")
             }
-            .padding(.horizontal, 14)
-            Divider()
-            ScrollView(.horizontal) {
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+
+            Divider().opacity(0.6)
+
+            ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: code)
                     .font(.system(.footnote, design: .monospaced))
                     .textSelection(.enabled)
-                    .padding(14)
+                    .padding(12)
             }
         }
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .background(AgentPalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .task(id: copied) {
             guard copied else { return }
             do { try await Task.sleep(nanoseconds: 1_500_000_000) }
@@ -168,28 +177,29 @@ private struct MarkdownCodeBlock: View {
 private struct MarkdownTable: View {
     let rows: [MarkdownBlock]
     let alignments: [MarkdownBlock.ColumnAlignment]
-    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 140
+    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 128
 
     var body: some View {
-        ScrollView(.horizontal) {
+        ScrollView(.horizontal, showsIndicators: false) {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 ForEach(rows) { row in
                     GridRow(alignment: .top) {
                         ForEach(row.children) { cell in
                             Text(cell.attributedText)
-                                .font(header(row) ? .headline : .body)
+                                .font(header(row) ? .subheadline.weight(.semibold) : .footnote)
                                 .multilineTextAlignment(textAlignment(cell))
                                 .frame(width: columnWidth, alignment: alignment(cell))
                                 .fixedSize(horizontal: false, vertical: true)
-                                .padding(12)
+                                .padding(10)
                                 .accessibilityAddTraits(header(row) ? .isHeader : [])
                         }
                     }
-                    .background(header(row) ? Color(.secondarySystemBackground) : Color.clear)
-                    .overlay(alignment: .bottom) { Divider() }
+                    .background(header(row) ? AgentPalette.elevatedSurface.opacity(0.75) : Color.clear)
+                    .overlay(alignment: .bottom) { Divider().opacity(0.5) }
                 }
             }
         }
+        .background(AgentPalette.elevatedSurface.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityLabel("表格")
     }
 

@@ -12,6 +12,8 @@ Verifies:
   6. Mach-O arm64 / PLATFORM_IOS validation when Mach-O binaries are packaged
   7. Explicit UNVERIFIED ON DEVICE status banner (Spec §0.3 #5, §28)
 """
+from __future__ import annotations
+
 import argparse
 import io
 import json

@@ -1,4 +1,4 @@
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
 import PersonalAgentContracts
 
@@ -13,30 +13,47 @@ struct TasksView: View {
     var body: some View {
         List {
             if !store.pendingApprovals.isEmpty {
-                Section("等待确认") {
+                Section("待确认") {
                     ForEach(store.pendingApprovals) { approval in
-                        Button {
-                            selectedApproval = approval
-                        } label: {
-                            HStack {
-                                Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(approval.title).font(.body.weight(.medium)).foregroundStyle(.primary)
-                                    Text("\(approval.riskLevel.rawValue) · \(approval.targetResource)")
-                                        .font(.caption)
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "hand.raised")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .frame(width: 40, height: 40)
+                                    .background(AgentPalette.iconBacking, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(approval.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text("\(approval.targetResource) · \(approval.riskLevel.rawValue)")
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text("处理").font(.footnote.weight(.semibold))
                             }
+
+                            Button {
+                                selectedApproval = approval
+                            } label: {
+                                Text("查看并确认")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(AgentPalette.agentBubble, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
+                        .padding(.vertical, 4)
                     }
                 }
             }
 
-            Section("正在运行") {
+            Section("进行中") {
                 if activeTasks.isEmpty {
-                    Text("当前无进行中任务").font(.footnote).foregroundStyle(.secondary)
+                    Text("当前无进行中任务")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 } else {
                     ForEach(activeTasks) { task in
                         taskRow(task, cancellable: true)
@@ -44,9 +61,11 @@ struct TasksView: View {
                 }
             }
 
-            Section("历史任务") {
+            Section("历史记录") {
                 if historyTasks.isEmpty {
-                    Text("暂无已完成任务").font(.footnote).foregroundStyle(.secondary)
+                    Text("暂无历史任务")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 } else {
                     ForEach(historyTasks) { task in
                         taskRow(task, cancellable: false)
@@ -55,7 +74,10 @@ struct TasksView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(AgentPalette.canvas)
         .navigationTitle("任务")
+        .navigationBarTitleDisplayMode(.large)
         .refreshable { await store.loadTasks() }
         .sheet(item: $selectedApproval) { ApprovalConfirmationSheet(approval: $0) }
     }
@@ -64,24 +86,29 @@ struct TasksView: View {
         let steps = store.taskStepsByTaskID[task.id] ?? []
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(task.title).font(.body.weight(.medium)).lineLimit(1)
+                Text(task.title)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
                 Spacer()
                 Text(task.state.rawValue)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(task.state == .succeeded ? .green : (task.state == .unknown ? .orange : .secondary))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
             }
-            if let summary = task.summary {
-                Text(summary).font(.footnote).foregroundStyle(.secondary)
+            if let summary = task.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             if !steps.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(steps) { step in
                         HStack(spacing: 6) {
                             Image(systemName: stepIcon(step.status))
-                                .font(.caption2)
-                                .foregroundStyle(stepColor(step.status))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
                             Text("\(step.stepIndex + 1). \(step.operation)")
-                                .font(.caption.monospaced())
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.primary)
                             Spacer()
                             Text(step.status.rawValue)
                                 .font(.caption2)
@@ -92,16 +119,16 @@ struct TasksView: View {
                 .padding(.top, 2)
             }
             if task.state == .unknown {
-                Text("写入状态未确认：按规范绝不自动重试，请点击“只读核对”查询当前真实状态。")
+                Text("写入状态待核对，不会自动重试。")
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
-                Text("执行器：\(task.executor.rawValue)")
+                Text(task.executor.rawValue)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(steps.isEmpty ? "步骤详情" : "刷新步骤") {
+                Button(steps.isEmpty ? "查看步骤" : "刷新") {
                     Task { await store.loadTaskDetail(id: task.id) }
                 }
                 .font(.caption)
@@ -109,8 +136,8 @@ struct TasksView: View {
                     Button("只读核对") {
                         Task { await store.reconcileTask(id: task.id) }
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AgentPalette.userBubble)
                 }
                 if cancellable {
                     Button("取消", role: .destructive) {
@@ -130,20 +157,11 @@ struct TasksView: View {
 
     private func stepIcon(_ state: TaskState) -> String {
         switch state {
-        case .succeeded: return "checkmark.circle.fill"
-        case .awaitingApproval: return "hand.raised.circle.fill"
-        case .unknown: return "questionmark.circle.fill"
-        case .failed, .cancelled: return "xmark.circle.fill"
-        default: return "clock.circle"
-        }
-    }
-
-    private func stepColor(_ state: TaskState) -> Color {
-        switch state {
-        case .succeeded: return .green
-        case .awaitingApproval, .unknown: return .orange
-        case .failed, .cancelled: return .red
-        default: return .secondary
+        case .succeeded: return "checkmark.circle"
+        case .awaitingApproval: return "hand.raised"
+        case .unknown: return "questionmark.circle"
+        case .failed, .cancelled: return "xmark.circle"
+        default: return "clock"
         }
     }
 }

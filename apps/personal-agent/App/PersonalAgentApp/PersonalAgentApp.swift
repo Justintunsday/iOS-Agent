@@ -1,8 +1,10 @@
 #if canImport(SwiftUI) && canImport(UIKit)
+import Combine
 import SwiftUI
+import UIKit
 
 /// Entry point for PersonalAgent.app (Spec §22.1–§22.3).
-/// Connects strictly to non-root `agentd` via authenticated IPC and exposes all Spec §22.3 views cleanly.
+/// Connects strictly to non-root `agentd` via authenticated IPC.
 @main
 struct PersonalAgentApp: App {
     @StateObject private var store = AgentAppStore()
@@ -11,7 +13,7 @@ struct PersonalAgentApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootTabView(selectedTab: $selectedTab)
+            RootShellView(selectedTab: $selectedTab)
                 .environmentObject(store)
                 .task {
                     await store.connect()
@@ -20,15 +22,13 @@ struct PersonalAgentApp: App {
                     guard url.scheme?.lowercased() == "personalagent" else { return }
                     switch url.host?.lowercased() {
                     case "tasks", "approvals":
-                        selectedTab = .tasks
+                        selectedTab = .home
                         Task {
                             await store.loadTasks()
                             await store.loadPermissions()
                         }
-                    case "memory":
-                        selectedTab = .memory
-                    case "settings", "control":
-                        selectedTab = .controlCenter
+                    case "memory", "settings", "control":
+                        selectedTab = .hub
                     default:
                         selectedTab = .chat
                     }
@@ -50,74 +50,198 @@ struct PersonalAgentApp: App {
     }
 }
 
-private enum RootTab: Hashable {
+private enum RootTab: CaseIterable, Hashable {
+    case home
     case chat
-    case history
-    case tasks
-    case memory
-    case controlCenter
-}
+    case hub
 
-@MainActor
-private struct RootTabView: View {
-    @EnvironmentObject private var store: AgentAppStore
-    @Binding var selectedTab: RootTab
+    var symbol: String {
+        switch self {
+        case .home: return "house"
+        case .chat: return "bubble.left.and.bubble.right"
+        case .hub: return "square.grid.2x2"
+        }
+    }
 
-    var body: some View {
-        TabView(selection: $selectedTab) {
-            NavigationStack {
-                ChatView()
-            }
-            .tabItem { Label("对话", systemImage: "bubble.left.and.bubble.right") }
-            .tag(RootTab.chat)
+    var selectedSymbol: String {
+        switch self {
+        case .home: return "house.fill"
+        case .chat: return "bubble.left.and.bubble.right.fill"
+        case .hub: return "square.grid.2x2.fill"
+        }
+    }
 
-            NavigationStack {
-                ConversationsView()
-            }
-            .tabItem { Label("历史", systemImage: "clock.arrow.circlepath") }
-            .tag(RootTab.history)
-
-            NavigationStack {
-                TasksView()
-            }
-            .badge(store.pendingApprovals.count)
-            .tabItem { Label("任务", systemImage: "checklist") }
-            .tag(RootTab.tasks)
-
-            NavigationStack {
-                MemoryView()
-            }
-            .tabItem { Label("记忆", systemImage: "brain") }
-            .tag(RootTab.memory)
-
-            NavigationStack {
-                MoreHubView()
-            }
-            .tabItem { Label("控制中心", systemImage: "shield.lefthalf.filled") }
-            .tag(RootTab.controlCenter)
+    var accessibilityLabel: String {
+        switch self {
+        case .home: return "任务与待办"
+        case .chat: return "对话"
+        case .hub: return "功能与设置"
         }
     }
 }
 
 @MainActor
+private struct RootShellView: View {
+    @EnvironmentObject private var store: AgentAppStore
+    @Binding var selectedTab: RootTab
+    @State private var isKeyboardVisible = false
+    @Namespace private var tabNamespace
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                switch selectedTab {
+                case .home:
+                    NavigationStack {
+                        TasksView()
+                    }
+                case .chat:
+                    NavigationStack {
+                        ChatView(onSelectConversation: { conversation in
+                            store.openConversation(conversation)
+                        })
+                    }
+                case .hub:
+                    NavigationStack {
+                        MoreHubView(onOpenConversation: { conversation in
+                            store.openConversation(conversation)
+                            selectedTab = .chat
+                        })
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if !isKeyboardVisible {
+                minimalBottomBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .background(AgentPalette.canvas.ignoresSafeArea())
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) {
+                isKeyboardVisible = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) {
+                isKeyboardVisible = false
+            }
+        }
+    }
+
+    private var minimalBottomBar: some View {
+        HStack(spacing: 0) {
+            ForEach(RootTab.allCases, id: \.self) { tab in
+                let isSelected = selectedTab == tab
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    ZStack {
+                        if isSelected {
+                            Capsule()
+                                .fill(AgentPalette.tabSelectionPill)
+                                .frame(width: 66, height: 40)
+                                .matchedGeometryEffect(id: "activeTabPill", in: tabNamespace)
+                        }
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: isSelected ? tab.selectedSymbol : tab.symbol)
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+
+                            if tab == .home && !store.pendingApprovals.isEmpty {
+                                Circle()
+                                    .fill(AgentPalette.userBubble)
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: 5, y: -3)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.accessibilityLabel)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .background(AgentPalette.canvas)
+    }
+}
+
+@MainActor
 private struct MoreHubView: View {
+    @EnvironmentObject private var store: AgentAppStore
+    let onOpenConversation: (ConversationRecord?) -> Void
+
     var body: some View {
         List {
-            NavigationLink { PermissionsView() } label: {
-                Label("权限与审计", systemImage: "hand.raised")
+            Section {
+                NavigationLink {
+                    ConversationsView(onOpenConversation: onOpenConversation)
+                } label: {
+                    hubRow(title: "历史会话", symbol: "clock", count: store.conversations.count)
+                }
+                NavigationLink {
+                    MemoryView()
+                } label: {
+                    hubRow(title: "个人记忆", symbol: "tray.full", count: store.memories.count)
+                }
+                NavigationLink {
+                    AutomationsView()
+                } label: {
+                    hubRow(title: "预授权规则", symbol: "slider.horizontal.3", count: store.permissions?.preAuthorizations.count ?? 0)
+                }
             }
-            NavigationLink { SettingsAndModelsView() } label: {
-                Label("模型与设备能力", systemImage: "cpu")
-            }
-            NavigationLink { AutomationsView() } label: {
-                Label("主动服务规则", systemImage: "bolt.badge.clock")
-            }
-            NavigationLink { DiagnosticsView() } label: {
-                Label("运行诊断与延迟", systemImage: "waveform.path.ecg")
+
+            Section {
+                NavigationLink {
+                    PermissionsView()
+                } label: {
+                    hubRow(title: "权限与审计", symbol: "hand.raised", count: store.pendingApprovals.count)
+                }
+                NavigationLink {
+                    SettingsAndModelsView()
+                } label: {
+                    hubRow(title: "模型与能力", symbol: "cpu", count: nil)
+                }
+                NavigationLink {
+                    DiagnosticsView()
+                } label: {
+                    hubRow(title: "运行诊断", symbol: "waveform.path.ecg", count: nil)
+                }
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("控制中心")
+        .scrollContentBackground(.hidden)
+        .background(AgentPalette.canvas)
+        .navigationTitle("更多")
+        .navigationBarTitleDisplayMode(.large)
+    }
+
+    private func hubRow(title: String, symbol: String, count: Int?) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 30, height: 30)
+                .background(AgentPalette.iconBacking, in: Circle())
+            Text(title)
+                .font(.body)
+                .foregroundStyle(.primary)
+            Spacer()
+            if let count, count > 0 {
+                Text("\(count)")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 #endif

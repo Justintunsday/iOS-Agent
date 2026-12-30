@@ -1,4 +1,4 @@
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
 import PersonalAgentContracts
 
@@ -13,28 +13,30 @@ struct MemoryView: View {
     var body: some View {
         List {
             Section {
-                Text("个人记忆保存在设备本地 SQLite FTS5 数据库中。默认仅限本机访问，向云模型共享需按条明确授权。")
+                Text("个人记忆保存在本机数据库中，默认仅限本机访问。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
 
             if store.memories.isEmpty {
-                Text("暂无已保存记忆").font(.footnote).foregroundStyle(.secondary)
+                Text("暂无已保存记忆")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             } else {
                 ForEach(store.memories) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(item.tier.rawValue)
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .background(Color(.tertiarySystemFill), in: Capsule())
+                                .padding(.vertical, 3)
+                                .background(AgentPalette.agentBubble, in: Capsule())
                             Text(item.sensitivity.rawValue)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Spacer()
                             Text("v\(item.version)")
-                                .font(.caption2)
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         Text(item.content).font(.body)
@@ -54,8 +56,10 @@ struct MemoryView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(AgentPalette.canvas)
         .navigationTitle("个人记忆")
-        .searchable(text: $query, prompt: "通过 FTS5 检索记忆")
+        .searchable(text: $query, prompt: "检索记忆")
         .task(id: query) {
             await store.loadMemory(query: query.isEmpty ? nil : query)
         }
@@ -63,6 +67,7 @@ struct MemoryView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button { showingAddSheet = true } label: {
                     Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .medium))
                 }
                 .accessibilityLabel("新增记忆")
             }
@@ -71,14 +76,15 @@ struct MemoryView: View {
             NavigationStack {
                 Form {
                     Picker("记忆层级", selection: $newTier) {
-                        Text("长期偏好 (long_term)").tag(MemoryTier.longTerm)
-                        Text("程序性规则 (procedural)").tag(MemoryTier.procedural)
-                        Text("情景记忆 (episodic)").tag(MemoryTier.episodic)
+                        Text("长期偏好").tag(MemoryTier.longTerm)
+                        Text("规则习惯").tag(MemoryTier.procedural)
+                        Text("情景记录").tag(MemoryTier.episodic)
                     }
                     TextField("例如：我喜欢靠窗座位", text: $newContent, axis: .vertical)
                         .lineLimit(2...5)
                 }
-                .navigationTitle("新增本机记忆")
+                .navigationTitle("新增记忆")
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { showingAddSheet = false }

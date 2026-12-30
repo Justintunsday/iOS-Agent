@@ -115,52 +115,49 @@ jobs:
           set -euo pipefail
           .build/debug/agentd --smoke
           .build/debug/agent-execd --smoke
-          .build/debug/agentd --probe | python3 -c "import json,sys; d=json.load(sys.stdin); assert not d['isRoot']; print('AGENTD_PROBE_OK', d['bootstrapType'], d['executionUser'])"
+          .build/debug/agentd --probe | python3 -c "import json,sys; d=json.load(sys.stdin); env=d['diagnostics']['environment']; assert not env['isRoot']; print('AGENTD_PROBE_OK', env['bootstrapType'], env['executionUser'])"
           python3 -m unittest discover -s Tests/Fixtures -v
 
       - name: Run full cross-module contract tests including Swift adapters
         run: python3 scripts/check_contracts.py --with-swift
 
-  build-personal-agent-ios:
-    name: Build PersonalAgent.app, Widgets & Daemons (macos-26 / Xcode 26.2, RootHide + Rootless)
+  build-ios-native-suite:
+    name: Build Native iOS Suite — PersonalAgent, Control API & Remote Visual (macos-26 / Xcode 26, RootHide + Rootless)
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      THEOS: ${{ github.workspace }}/.theos-toolchain
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify Xcode 26.2 & resolve coordinated package version
+      - name: Select Xcode 26 & resolve coordinated package versions
         id: ver
         run: |
           set -euo pipefail
+          if [ -d "/Applications/Xcode_26.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          fi
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           PA_VERSION=$(python3 -c "import json; print(json.load(open('manifest/release-manifest.json'))['modules']['personal-agent']['package_version'])")
+          ICB_VERSION=$(python3 -c "import json; print(json.load(open('manifest/release-manifest.json'))['modules']['control-api']['package_version'])")
           echo "pa_version=$PA_VERSION" >> "$GITHUB_OUTPUT"
+          echo "icb_version=$ICB_VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Build RootHide (iphoneos-arm64e) IPA & .deb with Liquid Glass verification
+      - name: Build PersonalAgent.app, Widgets & Daemons (RootHide + Rootless, Liquid Glass & weak AlarmKit)
         working-directory: apps/personal-agent
         run: |
+          set -euo pipefail
           python3 scripts/build_ios_app.py \
             --platform device \
             --scheme roothide \
             --require-liquid-glass \
             --deb-version "${{ steps.ver.outputs.pa_version }}"
-
-      - name: Build Rootless (iphoneos-arm64, minos 16.1) IPA & .deb with Liquid Glass verification
-        working-directory: apps/personal-agent
-        run: |
           python3 scripts/build_ios_app.py \
             --platform device \
             --scheme rootless \
             --require-liquid-glass \
             --deb-version "${{ steps.ver.outputs.pa_version }}"
-
-      - name: Stage RootHide & Rootless PersonalAgent artifacts
-        working-directory: apps/personal-agent
-        run: |
-          set -euo pipefail
           mkdir -p build/stage-roothide build/stage-rootless
           cp build/ios-out/device-roothide/deb/*.deb build/ios-out/device-roothide/PersonalAgent-*-roothide.ipa build/ios-out/device-roothide/manifest.json build/stage-roothide/
           cp build/ios-out/device-rootless/deb/*.deb build/ios-out/device-rootless/PersonalAgent-*-rootless.ipa build/ios-out/device-rootless/manifest.json build/stage-rootless/
@@ -181,25 +178,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  build-control-api-ios:
-    name: Build Control API Native Helpers, Tweaks & Debs (macos-26 / Xcode 26.2, RootHide + Rootless)
-    runs-on: macos-26
-    timeout-minutes: 25
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Verify Xcode 26.2 & resolve coordinated package version
-        id: ver
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          ICB_VERSION=$(python3 -c "import json; print(json.load(open('manifest/release-manifest.json'))['modules']['control-api']['package_version'])")
-          echo "icb_version=$ICB_VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Compile all 13 native Mach-O components & build verified RootHide + Rootless .debs
+      - name: Build Control API 13 Native Mach-O Components & Verified Debs (RootHide + Rootless)
         working-directory: modules/control-api
         run: |
           set -euo pipefail
@@ -228,30 +207,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  build-remote-visual-ios:
-    name: Build Remote Visual Daemon & SpringBoard Tweak (macos-26 / Theos, RootHide + Rootless)
-    runs-on: macos-26
-    timeout-minutes: 30
-    env:
-      THEOS: ${{ github.workspace }}/.theos-toolchain
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Select Xcode 26.2 if installed
+      - name: Install Theos build dependencies & pinned roothide/theos
         run: |
           set -euo pipefail
-          if [ -d "/Applications/Xcode_26.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
-          fi
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Install Theos build dependencies
-        run: brew install ldid dpkg make
-
-      - name: Install pinned roothide/theos
-        run: |
-          set -euo pipefail
+          brew install ldid dpkg make
           THEOS_SHA=$(python3 -c "import json; print(json.load(open('manifest/release-manifest.json'))['external_pins']['roothide_theos']['commit'])")
           git init "$THEOS"
           git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
@@ -259,7 +218,7 @@ jobs:
           git -C "$THEOS" checkout --detach FETCH_HEAD
           git -C "$THEOS" submodule update --init --recursive --depth=1 || git -C "$THEOS" submodule update --init --recursive
 
-      - name: Static-check scripts & run macOS host ObjC validator tests
+      - name: Static-check Remote Visual scripts & run macOS host ObjC validator tests
         working-directory: modules/remote-visual
         run: |
           set -euo pipefail
@@ -268,7 +227,7 @@ jobs:
           clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation tools/validation-tests.m -o validation-tests
           ./validation-tests
 
-      - name: Build and verify RootHide (iphoneos-arm64e) and Rootless (iphoneos-arm64) packages
+      - name: Build and verify Remote Visual RootHide (iphoneos-arm64e) and Rootless (iphoneos-arm64) packages
         working-directory: modules/remote-visual
         run: |
           set -euo pipefail
@@ -384,13 +343,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  build-opentui-renderer:
-    name: Build OpenTUI Native iOS Renderer libopentui.dylib (macos-15-intel)
+  build-opencode-node26-suite:
+    name: Build OpenTUI Native iOS Renderer & OpenCode v2.6.7 Node 26 Real-TUI Bundle (macos-15-intel)
     runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       OPENTUI_BUILD_DIR: dist/opentui-build
       OPENTUI_DIST: dist/opentui-ios-renderer
+      OPENCODE_TARGET: ios-arm64
+      OPENCODE_IOS: '1'
+      OPENCODE_IOS_NODE26: '1'
+      OPENCODE_ARTIFACT_DIR: ${{ github.workspace }}/modules/opencode-runtime/dist/opencode-cli-node26-ios
+      OPENCODE_ARTIFACT_NAME: opencode-cli-node26-ios
+      OPENCODE_NODE_MATRIX: '26.13.0 24.22.2'
+      OPENCODE_SMOKE_REQUIRED: '26.13.0'
+      OPENCODE_OPENTUI_IOS_DYLIB: ${{ github.workspace }}/modules/opencode-runtime/dist/opentui-ios-renderer/libopentui.dylib
     steps:
       - uses: actions/checkout@v4
 
@@ -414,28 +381,6 @@ jobs:
           path: modules/opencode-runtime/dist/opentui-ios-renderer/
           if-no-files-found: error
           retention-days: 14
-
-  build-opencode-cli-node26:
-    name: Build OpenCode v2.6.7 CLI Node 26 Real-TUI Bundle (macos-15-intel)
-    needs: build-opentui-renderer
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    env:
-      OPENCODE_TARGET: ios-arm64
-      OPENCODE_IOS: '1'
-      OPENCODE_IOS_NODE26: '1'
-      OPENCODE_ARTIFACT_DIR: ${{ github.workspace }}/modules/opencode-runtime/dist/opencode-cli-node26-ios
-      OPENCODE_ARTIFACT_NAME: opencode-cli-node26-ios
-      OPENCODE_NODE_MATRIX: '26.13.0 24.22.2'
-      OPENCODE_SMOKE_REQUIRED: '26.13.0'
-      OPENCODE_OPENTUI_IOS_DYLIB: ${{ github.workspace }}/modules/opencode-runtime/dist/opentui-ios-renderer/libopentui.dylib
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: opentui-ios-renderer
-          path: modules/opencode-runtime/dist/opentui-ios-renderer
 
       - name: Verify freshly built OpenTUI renderer (SHA-256, Mach-O, Apple ad-hoc codesign)
         working-directory: modules/opencode-runtime
@@ -510,7 +455,7 @@ jobs:
 
   package-opencode-debs:
     name: Assemble & Verify OpenCode + Node 26 Rootless & RootHide Debs (Ubuntu 24.04)
-    needs: build-opencode-cli-node26
+    needs: build-opencode-node26-suite
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -731,9 +676,7 @@ jobs:
     needs:
       - compliance-and-python-host
       - swift-core-and-contracts
-      - build-personal-agent-ios
-      - build-control-api-ios
-      - build-remote-visual-ios
+      - build-ios-native-suite
       - package-opencode-debs
       - build-opencode-cli-node18-fallback
       - build-windows-client
