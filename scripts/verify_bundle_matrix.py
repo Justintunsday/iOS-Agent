@@ -36,11 +36,14 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def read_tar_member(payload: bytes, compression: str) -> tuple[dict[str, tuple[bytes, int]], dict[str, str]]:
-    mode_map = {"xz": "r:xz", "gz": "r:gz", "zst": "r:zst", "": "r:"}
+    mode_map = {"xz": "r:xz", "gz": "r:gz", "bz2": "r:bz2", "": "r:"}
     if compression == "zst":
         # Fallback to zstd CLI if stdlib tarfile lacks zstd
         proc = subprocess.run(["zstd", "-dc"], input=payload, capture_output=True, check=True)
         payload = proc.stdout
+        tmode = "r:"
+    elif compression == "lzma":
+        payload = lzma.decompress(payload, format=lzma.FORMAT_AUTO)
         tmode = "r:"
     else:
         tmode = mode_map[compression]
@@ -91,7 +94,7 @@ def parse_deb(path: Path) -> tuple[dict[str, str], dict[str, tuple[bytes, int]],
     assert members.get("debian-binary") == b"2.0\n", f"{path}: Invalid debian-binary"
 
     def extract_member(prefix: str):
-        for ext in ("xz", "gz", "zst", ""):
+        for ext in ("xz", "lzma", "gz", "bz2", "zst", ""):
             key = f"{prefix}.tar.{ext}" if ext else f"{prefix}.tar"
             if key in members:
                 return read_tar_member(members[key], ext)
