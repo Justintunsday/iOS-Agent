@@ -4,7 +4,18 @@ import UIKit
 import PersonalAgentContracts
 
 /// Native iMessage-style message bubbles without AI-console headers, repeated avatars, or inline toolbars.
-struct MessageRowView: View, Equatable {
+struct MessageRowView: View {
+    @EnvironmentObject private var store: AgentAppStore
+    @State private var retry = false
+    private var prompt: String? { ChatTimeline.prompt(before: message.id, in: store.messages) }
+
+    private var quoteButton: some View {
+        Button {
+            store.draft = ChatTimeline.quote(message.content) + store.draft
+            store.saveDraft()
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: { Label("引用", systemImage: "text.quote") }
+    }
     let message: MessageRecord
     let maxBubbleWidth: CGFloat
     let statusText: String?
@@ -28,6 +39,7 @@ struct MessageRowView: View, Equatable {
             if isUser {
                 userBubble
                     .contextMenu {
+                        quoteButton
                         Button {
                             UIPasteboard.general.string = message.content
                         } label: {
@@ -44,10 +56,16 @@ struct MessageRowView: View, Equatable {
             } else {
                 agentBubble
                     .contextMenu {
+                        quoteButton
                         Button {
                             UIPasteboard.general.string = message.content
                         } label: {
                             Label("复制", systemImage: "doc.on.doc")
+                        }
+                        if prompt != nil {
+                            Button { retry = true } label: {
+                                Label("重新生成", systemImage: "arrow.clockwise")
+                            }.disabled(store.sending || !store.connected || !store.draft.isEmpty)
                         }
                         if let attribution = message.attribution {
                             Button {
@@ -57,6 +75,13 @@ struct MessageRowView: View, Equatable {
                             }
                         }
                     }
+            }
+        }
+        .confirmationDialog("将重新发送原问题，可能再次发起任务。", isPresented: $retry, titleVisibility: .visible) {
+            Button("重新发送") {
+                guard let prompt, store.draft.isEmpty, !store.sending else { return }
+                store.draft = prompt
+                Task { await store.sendCurrentDraft() }
             }
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
@@ -95,16 +120,11 @@ struct MessageRowView: View, Equatable {
     }
 
     private var agentBubble: some View {
-        MarkdownMessage(text: message.content, fillsWidth: false)
+        MarkdownMessage(text: message.content, fillsWidth: true)
             .equatable()
             .foregroundStyle(.primary)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 11)
-            .background(
-                AgentPalette.agentBubble,
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
-            .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -114,15 +134,10 @@ struct StreamingBubbleView: View {
     let maxBubbleWidth: CGFloat
 
     var body: some View {
-        MarkdownMessage(text: text, fillsWidth: false)
+        MarkdownMessage(text: text, fillsWidth: true)
             .foregroundStyle(.primary)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 11)
-            .background(
-                AgentPalette.agentBubble,
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
-            .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

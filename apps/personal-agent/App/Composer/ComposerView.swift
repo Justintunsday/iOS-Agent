@@ -1,5 +1,6 @@
 #if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
+import UIKit
 import PersonalAgentContracts
 
 /// Floating pure-white capsule input bar matching native iMessage proportions.
@@ -9,6 +10,7 @@ struct ComposerView: View {
     @EnvironmentObject private var store: AgentAppStore
     @Binding var showingAttachmentMenu: Bool
     @FocusState private var composing: Bool
+    let focusRequest: Int
 
     let onSend: () -> Void
     let onMicTap: () -> Void
@@ -39,10 +41,11 @@ struct ComposerView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("附件与选项")
 
-                TextField("发消息", text: $store.draft, axis: .vertical)
+                TextField("询问 TUTU", text: $store.draft, axis: .vertical)
                     .font(.body)
                     .lineLimit(1...5)
                     .focused($composing)
+                    .onChange(of: focusRequest) { _ in composing = true }
                     .padding(.vertical, 6)
                     .accessibilityIdentifier("personal_agent.composer.draft")
                     .task(id: store.draft) {
@@ -61,7 +64,17 @@ struct ComposerView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("语音输入")
 
-                if hasText || store.sending {
+                if let generation = store.currentGeneration {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await store.cancelTask(id: generation.id) }
+                    } label: {
+                        Image(systemName: "stop.circle.fill").font(.system(size: 33))
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("停止生成")
+                    .accessibilityIdentifier("personal_agent.composer.stop")
+                } else if hasText || store.sending {
                     Button(action: triggerSend) {
                         ZStack {
                             Circle()
@@ -99,6 +112,7 @@ struct ComposerView: View {
     }
 
     private func triggerSend() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         onSend()
         Task { await store.sendCurrentDraft() }
     }
@@ -114,9 +128,9 @@ struct AttachmentPopoverMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            menuRow(symbol: "camera", title: "相机", action: onPickCamera)
-            menuRow(symbol: "photo", title: "照片", action: onPickPhotos)
-            menuRow(symbol: "paperclip", title: "文件", action: onPickFiles)
+            menuRow(symbol: "camera", title: "拍照识字", action: onPickCamera)
+            menuRow(symbol: "photo", title: "照片识字", action: onPickPhotos)
+            menuRow(symbol: "paperclip", title: "文本文件", action: onPickFiles)
 
             Divider()
                 .padding(.horizontal, 10)

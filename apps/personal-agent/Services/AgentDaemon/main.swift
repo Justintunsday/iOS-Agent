@@ -56,6 +56,22 @@ struct AgentDaemonMain {
             // Spec §19.1: Open SQLite WAL, migrate, recover unfinished tasks safely to Unknown
             let dbPath = stateDir.appendingPathComponent("personal-agent.sqlite").path
             let store = try SQLiteStore(databasePath: dbPath)
+            // Explicit local onboarding only. Never grant on daemon startup or from a model response.
+            if args.contains("--consent-provider") {
+                guard isatty(STDIN_FILENO) == 1, geteuid() != 0,
+                      let provider = optionValue("--consent-provider", in: args),
+                      let model = optionValue("--model", in: args),
+                      [provider, model].allSatisfy({ $0.range(of: "^[A-Za-z0-9._/-]{1,96}$", options: .regularExpression) != nil })
+                else { exit(2) }
+                var categories: Set<DataCategory> = [.minimalContext]
+                if args.contains("--messages") { categories.insert(.ordinaryMessage) }
+                if args.contains("--memory") { categories.insert(.longTermMemory) }
+                print("替换 \(provider)/\(model) 的外发授权范围为 \(categories.map(\.rawValue).sorted())，输入 ALLOW 确认。")
+                guard readLine() == "ALLOW" else { exit(2) }
+                try await store.saveProviderAuthorization(.init(providerID: provider, modelID: model,
+                    allowedCategories: categories))
+                return
+            }
             let eventBus = AgentEventBus()
             let scheduler = TaskScheduler(store: store, eventBus: eventBus)
             let recoveredTasks = try await scheduler.recoverInterruptedTasksOnStartup()
@@ -135,6 +151,38 @@ struct AgentDaemonMain {
                 return
             }
 
+            struct Connection: Decodable {
+                let bridge: DotBridgeConfig
+                let access: SyncAccess
+            }
+            let file = stateDir.appendingPathComponent("agent-sync.local.json")
+            if let data = try? Data(contentsOf: file),
+               let config = try? JSONDecoder().decode(Connection.self, from: data),
+               config.bridge.channel != "agent-sync",
+               let url = URL(string: config.bridge.baseURL), url.scheme == "https", url.host != nil,
+               url.user == nil, url.password == nil {
+                await orchestrator.configureDot(client: DotsBridgeHTTPClient(config: config.bridge))
+                let coordinator = await orchestrator.dotCoordinator
+                await coordinator.enableSync(config.access)
+                Task {
+                    var failures = 0
+                    while !Task.isCancelled {
+                        do {
+                            try await coordinator.pumpSync()
+                            failures = 0
+                        } catch { failures += 1 }
+                        let delay = DotSyncCoordinator.recommendedSyncIntervalSeconds(
+                            for: failures == 0 ? .backgroundActive : .failureBackoff(consecutiveFailures: failures))
+                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    }
+                }
+                Task {
+                    while !Task.isCancelled {
+                        _ = try? await orchestrator.syncDotInbox()
+                        try? await Task.sleep(nanoseconds: 10_000_000_000)
+                    }
+                }
+            }
             print("agentd ready: socket=\(negotiator.agentdSocketPath) uid=\(geteuid()) bootstrap=\(snapshot.bootstrapType.rawValue) gen=\(generationID) recovered=\(recoveredTasks.count)")
             fflush(nil)
 

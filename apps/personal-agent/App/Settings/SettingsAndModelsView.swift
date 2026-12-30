@@ -17,6 +17,11 @@ struct SettingsAndModelsView: View {
 
     var body: some View {
         List {
+            Section("TUTU") {
+                LabeledContent("表达风格", value: "v\(Persona.version)")
+                Text(Persona.style).font(.footnote).foregroundStyle(.secondary)
+                Text("协作信息需要单独授权。照片只在本机识别文字，发送前可在草稿中检查。").font(.caption)
+            }
             Section("对话模型") {
                 TextField("API 地址", text: $flashBaseURL)
                     .textInputAutocapitalization(.never)

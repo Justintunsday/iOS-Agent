@@ -314,7 +314,7 @@ def run_dpkg_upgrade_rollback_simulation(
             )
         assert_user_data_intact("after-predecessor-install")
 
-        # 2. Upgrade to v0.1.0-alpha.1 in install_order (verifies real dpkg accepts zero file conflicts!)
+        # 2. Upgrade to v0.1.0-alpha.2 in install_order (verifies real dpkg accepts zero file conflicts!)
         dpkg_run(["--unpack", *[str(pkg_paths[n]) for n in install_order]])
         v_up = query_versions()
         for name in install_order:
@@ -389,7 +389,7 @@ def run_dpkg_upgrade_rollback_simulation(
             )
         assert_user_data_intact("after-rollback")
 
-        # 5. Re-upgrade to v0.1.0-alpha.1 and verify clean reverse-order removal preserves user data
+        # 5. Re-upgrade to v0.1.0-alpha.2 and verify clean reverse-order removal preserves user data
         dpkg_run(["--unpack", *[str(pkg_paths[n]) for n in install_order]])
         # Remove without executing real host postrm/prerm (already tested in sandbox above)
         for name in reversed(install_order):

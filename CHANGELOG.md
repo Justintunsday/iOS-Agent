@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.0-alpha.2
+
+- TUTU persona v1, independent Flash event polling, conversation-safe drafts and stream handling, contextual retry and quote, local OCR, task and approval cards.
+- Opt-in authenticated agent-sync v1 with durable delivery and scoped context. See [setup](docs/AGENT_SYNC.md).
+- Host and fixture validation only. No vPhone, physical device or live Dot pairing.
+
 ## v0.1.0-alpha.1 (2026-12-30) — Alpha Pre-Release (`UNVERIFIED ON DEVICE`)
 
 ### Unified Monorepo Integration

@@ -64,6 +64,7 @@ jobs:
       - name: PersonalAgent fixture & packaging unit tests (apps/personal-agent)
         working-directory: apps/personal-agent
         run: |
+          python scripts/persona.py --check
           python -m unittest discover -s Tests/Fixtures -v
           python Packaging/RootHide/package_deb.py --scheme both --output-dir build/ci-layout-debs
           python Packaging/RootHide/verify_package.py build/ci-layout-debs/*.deb

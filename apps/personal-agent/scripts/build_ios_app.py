@@ -79,6 +79,7 @@ def app_info_plist(simulator: bool, sdk_ver: str) -> dict:
                 "CFBundleURLSchemes": ["personalagent"],
             }
         ],
+        "NSCameraUsageDescription": "仅在你选择拍照时，在本机识别文字并添加到草稿。",
         "NSLocalNetworkUsageDescription": "用于连接本机个人助手后台服务或经用户授权的本地网关。",
         "NSCalendarsUsageDescription": "仅在获得你的明确授权后，用于查询或整理个人日程。",
         "NSRemindersUsageDescription": "仅在获得你的明确授权后，用于查询或整理个人提醒事项。",
@@ -123,7 +124,7 @@ def main() -> None:
     parser.add_argument("--scheme", choices=("roothide", "rootless"), default="roothide")
     parser.add_argument("--sdk", type=Path)
     parser.add_argument("--require-liquid-glass", action="store_true")
-    parser.add_argument("--deb-version", default=f"{VERSION}+iosagent0.1.0~alpha.1",
+    parser.add_argument("--deb-version", default=f"{VERSION}+iosagent0.1.0~alpha.2",
                         help="Debian package version passed to Packaging/RootHide/package_deb.py")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "build/ios-out")
     args = parser.parse_args()

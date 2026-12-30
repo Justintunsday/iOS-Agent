@@ -34,6 +34,7 @@ struct ConversationsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(alignment: .firstTextBaseline) {
+                                if conversation.id == store.selectedConversationID { Image(systemName: "checkmark.circle.fill").accessibilityLabel("当前会话") }
                                 Text(conversation.title)
                                     .font(.body.weight(.medium))
                                     .foregroundStyle(.primary)

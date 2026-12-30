@@ -1701,3 +1701,21 @@ public actor SQLiteStore {
         return fmt.date(from: string) ?? Date(timeIntervalSince1970: 0)
     }
 }
+
+extension SQLiteStore {
+    // First accepted write wins ties. Inbox is the durable projection, so a crash
+    // between insert and ACK cannot leave a separate cache out of date.
+    public func latestSync(conversation: String, scope: SyncScope, account: String) throws -> AgentSyncMessage? {
+        let rows: [String] = try queryRows("""
+            SELECT payload_json FROM inbox WHERE service='agent-sync' AND account=?
+            AND json_extract(payload_json,'$.conversation_id')=?
+            AND json_extract(payload_json,'$.scope')=?
+            ORDER BY json_extract(payload_json,'$.payload.revision') DESC, rowid ASC LIMIT 1
+            """, bind: {
+                bindText($0, 1, account)
+                bindText($0, 2, conversation)
+                bindText($0, 3, scope.rawValue)
+            }, map: { colText($0, 0) })
+        return try rows.first.map { try JSONDecoder().decode(AgentSyncMessage.self, from: Data($0.utf8)) }
+    }
+}

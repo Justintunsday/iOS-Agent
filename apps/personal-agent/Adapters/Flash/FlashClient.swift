@@ -433,7 +433,7 @@ public final class FlashDirectHTTPClient: FlashModelClientProtocol, @unchecked S
             let lock = NSLock()
             var httpResponse: HTTPURLResponse?
             var errorBody = Data()
-            var lineBuffer = ""
+            var lineBuffer = Data()
             var accumulated = ""
             var decidedMode: Mode = .undecided
             var pendingPrefixBuffer = ""
@@ -479,11 +479,10 @@ public final class FlashDirectHTTPClient: FlashModelClientProtocol, @unchecked S
                     lock.unlock()
                     return
                 }
-                let chunkStr = String(decoding: data, as: UTF8.self)
-                lineBuffer.append(chunkStr)
+                lineBuffer.append(data)
                 var toEmit: [String] = []
-                while let newlineIdx = lineBuffer.firstIndex(of: "\n") {
-                    let line = String(lineBuffer[..<newlineIdx])
+                while let newlineIdx = lineBuffer.firstIndex(of: 10) {
+                    let line = String(decoding: lineBuffer[..<newlineIdx], as: UTF8.self)
                     lineBuffer.removeSubrange(...newlineIdx)
                     let (delta, done) = FlashDirectHTTPClient.parseSSEContentDelta(fromLine: line)
                     if done { break }
@@ -616,10 +615,17 @@ public final class FlashDirectHTTPClient: FlashModelClientProtocol, @unchecked S
         sessionConfig.timeoutIntervalForResource = max(config.requestTimeoutSeconds * 2, 60)
         let session = URLSession(configuration: sessionConfig, delegate: delegate, delegateQueue: nil)
 
-        return try await withCheckedThrowingContinuation { continuation in
-            delegate.continuation = continuation
-            let task = session.dataTask(with: request)
-            task.resume()
+        defer { session.finishTasksAndInvalidate() }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                delegate.continuation = continuation
+                let task = session.dataTask(with: request)
+                task.resume()
+                if Task.isCancelled { task.cancel() }
+            }
+        } onCancel: {
+            session.invalidateAndCancel()
         }
     }
 }

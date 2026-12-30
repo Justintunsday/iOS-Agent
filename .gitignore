@@ -55,3 +55,9 @@ client-config.json
 Thumbs.db
 *~
 *.swp
+
+# Local-only personalization and collaboration secrets
+persona.local.md
+agent-sync.local.json
+*.sqlite*
+*.memory.local.json

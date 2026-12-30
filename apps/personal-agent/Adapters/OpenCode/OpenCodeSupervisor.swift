@@ -192,7 +192,7 @@ public actor OpenCodeSupervisor {
         let timeout = max(1.0, min(request.maxDurationSeconds, 300.0))
         let subprocessResult = try await POSIXSubprocessRunner.run(
             executable: config.executablePath,
-            arguments: ["run", "--standalone", "--format", "json", prompt],
+            arguments: ["run", "--standalone", "--format", "json", Persona.collaboration(prompt)],
             environment: sanitizedEnv,
             timeoutSeconds: timeout,
             maxOutputBytes: config.maxOutputBytes

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble verified v0.1.0-alpha.1 GitHub Release bundles, SHA-256 sums, source commit manifest, and release notes."""
+"""Assemble verified v0.1.0-alpha.2 GitHub Release bundles, SHA-256 sums, source commit manifest, and release notes."""
 from __future__ import annotations
 
 import argparse
@@ -209,6 +209,10 @@ def main() -> None:
 > 本次 `{tag}` 仅完成了完整的自动化构建、Host 单元测试、Fixture 测试、跨模块离线集成契约测试、5 包协同依赖/文件冲突/权限/Mach-O 签名审计及隔离环境 `dpkg` 升级/回滚验证。
 > **本轮发布未进行任何 vPhone 或真实 iPhone 实机测试（`UNVERIFIED_ON_DEVICE`）**，请勿直接部署到主力生产设备。
 
+## alpha.2 变更
+
+TUTU 人格 v1、流式会话隔离、停止生成、引用与重试、照片本机识字、任务与协作卡片。可选 [agent-sync v1](https://github.com/Justintunsday/iOS-Agent/blob/{tag}/docs/AGENT_SYNC.md) 使用签名和独立游标。真实 Dot 配对、听写、相机、触觉和系统转场未经设备验证。
+
 ## 架构摘要
 
 - **统一用户入口**：`PersonalAgent.app`（原生 SwiftUI，支持 iOS 16.1+ 兼容降级与 iOS 26 Liquid Glass、内置 Markdown 渲染及 `PersonalAgentWidgets.appex` + 弱链接 `AlarmKit`）。
@@ -237,7 +241,7 @@ def main() -> None:
 | 2 | `opencode` | `2.6.7-2+iosagent0.1.0~alpha.1` | `/var/jb` | prefix-free |
 | 3 | `ios-control-bridge` | `0.13.0+iosagent0.1.0~alpha.1` | `/var/jb` | prefix-free |
 | 4 | `io.github.justintunsday.iosremotebridge.opencode` | `0.1.0+iosagent0.1.0~alpha.1` | `/var/jb` | prefix-free |
-| 5 | `com.personalagent.ios` | `0.7.1+iosagent0.1.0~alpha.1` | `/var/jb` | prefix-free |
+| 5 | `com.personalagent.ios` | `0.7.1+iosagent0.1.0~alpha.2` | `/var/jb` | prefix-free |
 
 ## 源码来源 Commit 清单
 

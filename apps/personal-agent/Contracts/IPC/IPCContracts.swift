@@ -240,6 +240,7 @@ public struct GetConversationRequest: Codable, Sendable, Equatable {
 }
 
 public struct GetConversationResponse: Codable, Sendable, Equatable {
+    public var collaboration: [AgentSyncMessage]?
     public let conversation: ConversationRecord
     public let messages: [MessageRecord]
     public let pendingApprovals: [ApprovalRequestRecord]

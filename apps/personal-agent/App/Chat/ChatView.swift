@@ -1,5 +1,7 @@
 #if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
+import UIKit
+import PhotosUI
 import UniformTypeIdentifiers
 import PersonalAgentContracts
 
@@ -14,6 +16,10 @@ struct ChatView: View {
     @State private var showingAttachmentMenu = false
     @State private var showingHistorySheet = false
     @State private var showingVoiceSheet = false
+    @State private var showingCamera = false
+    @State private var showingPhotos = false
+    @State private var photo: PhotosPickerItem?
+    @State private var focusRequest = 0
     @State private var showingFileImporter = false
 
     private var activeTasks: [TaskRecord] {
@@ -35,7 +41,7 @@ struct ChatView: View {
     private var headerBadgeTitle: String {
         let raw = store.currentConversation?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if raw.isEmpty || raw == "新对话" {
-            return "Personal"
+            return "TUTU"
         }
         return raw
     }
@@ -86,7 +92,7 @@ struct ChatView: View {
                                     maxBubbleWidth: maxBubbleWidth,
                                     statusText: deliveryLabel
                                 )
-                                .equatable()
+
                                 .padding(.top, index == 0 ? 0 : (isSameSender ? 6 : 16))
                                 .id(message.id)
                             }
@@ -100,8 +106,21 @@ struct ChatView: View {
                                 .id("streaming")
                             }
 
+                            if store.currentGeneration != nil && store.streamingDraftText.isEmpty {
+                                ProgressView("TUTU 正在思考…").padding(.vertical)
+                            }
+                            ForEach(store.collaboration, id: \.message_id) { item in
+                                DisclosureGroup("TUTU · " + item.scope.rawValue + " · 未核验") {
+                                    Text(verbatim: item.payload.text).textSelection(.enabled)
+                                }.padding().background(AgentPalette.agentBubble, in: RoundedRectangle(cornerRadius: 18))
+                            }
+                            ForEach(store.receipts) { receipt in
+                                DisclosureGroup(receipt.operation + " · " + receipt.status.rawValue) {
+                                    Text(receipt.backend.rawValue + " · " + receipt.verificationStatus.rawValue)
+                                }.padding()
+                            }
                             // Pending approval cards inline in the conversation flow
-                            ForEach(store.pendingApprovals) { approval in
+                            ForEach(store.pendingApprovals.filter { $0.conversationID == store.selectedConversationID }) { approval in
                                 InlineActionCardView(
                                     symbol: "hand.raised",
                                     title: approval.title,
@@ -115,7 +134,7 @@ struct ChatView: View {
                             }
 
                             // Active non-terminal task cards inline in the conversation flow
-                            ForEach(activeTasks) { task in
+                            ForEach(activeTasks.filter { $0.id != store.currentGeneration?.id }) { task in
                                 InlineTaskCardView(
                                     task: task,
                                     maxWidth: maxBubbleWidth
@@ -126,13 +145,21 @@ struct ChatView: View {
                             }
 
                             Color.clear
-                                .frame(height: 84)
+                                .frame(height: 8)
                                 .id("latest")
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 98)
                         .frame(maxWidth: 700)
                         .frame(maxWidth: .infinity)
+                    }
+                    .onAppear { proxy.scrollTo("latest", anchor: .bottom) }
+                    .onChange(of: store.selectedConversationID) { _ in
+                        following = true
+                        activeApproval = nil
+                    }
+                    .onChange(of: geo.size.height) { _ in
+                        if following { proxy.scrollTo("latest", anchor: .bottom) }
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .simultaneousGesture(
@@ -173,7 +200,7 @@ struct ChatView: View {
                             .buttonStyle(.plain)
                             .floatingGlassCircle()
                             .padding(.trailing, 18)
-                            .padding(.bottom, 76)
+                            .padding(.bottom, 8)
                             .accessibilityLabel("滚动到最新消息")
                         }
                     }
@@ -218,11 +245,13 @@ struct ChatView: View {
                         AttachmentPopoverMenu(
                             onPickCamera: {
                                 dismissAttachmentMenu()
-                                store.notice = "相机采集需要授权并在实机环境下运行。"
+                                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                    showingCamera = true
+                                } else { store.notice = "当前设备没有可用相机。" }
                             },
                             onPickPhotos: {
                                 dismissAttachmentMenu()
-                                store.notice = "可在系统相册中选择图片后通过文件或快捷指令传入。"
+                                showingPhotos = true
                             },
                             onPickFiles: {
                                 dismissAttachmentMenu()
@@ -232,13 +261,15 @@ struct ChatView: View {
                         Spacer()
                     }
                     .padding(.leading, 14)
-                    .padding(.bottom, 72)
+                    .padding(.bottom, 8)
                     .transition(.scale(scale: 0.88, anchor: .bottomLeading).combined(with: .opacity))
                 }
 
-                // 5. Floating pure-white capsule composer
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 ComposerView(
                     showingAttachmentMenu: $showingAttachmentMenu,
+                    focusRequest: focusRequest,
                     onSend: {
                         following = true
                         dismissAttachmentMenu()
@@ -257,6 +288,7 @@ struct ChatView: View {
         .sheet(isPresented: $showingHistorySheet) {
             NavigationStack {
                 ConversationsView(onOpenConversation: { conversation in
+                    UISelectionFeedbackGenerator().selectionChanged()
                     onSelectConversation(conversation)
                     showingHistorySheet = false
                 })
@@ -285,8 +317,8 @@ struct ChatView: View {
         .sheet(isPresented: $showingVoiceSheet) {
             VoiceQuickSheet(
                 connected: store.connected,
-                onNewChat: {
-                    onSelectConversation(nil)
+                onDictate: {
+                    focusRequest += 1
                     showingVoiceSheet = false
                 },
                 onReconnect: {
@@ -296,21 +328,56 @@ struct ChatView: View {
             )
             .presentationDetents([.height(260)])
         }
+        .fullScreenCover(isPresented: $showingCamera) {
+            CameraCapture { data in
+                showingCamera = false
+                if let data { Task { await recognize(data) } }
+            }
+        }
+        .photosPicker(isPresented: $showingPhotos, selection: $photo, matching: .images)
+        .task(id: photo) {
+            guard let photo else { return }
+            defer { self.photo = nil }
+            if let data = try? await photo.loadTransferable(type: Data.self) {
+                await recognize(data)
+            } else { store.notice = "照片读取失败。" }
+        }
         .fileImporter(
             isPresented: $showingFileImporter,
-            allowedContentTypes: [.item],
+            allowedContentTypes: [.plainText],
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                let pathText = url.path
-                if store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    store.draft = "请帮我查看文件：\(pathText)"
-                } else {
-                    store.draft += "\n文件：\(pathText)"
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                guard let file = try? FileHandle(forReadingFrom: url) else {
+                    store.notice = "无法读取文件。"
+                    return
                 }
-                store.saveDraft()
+                defer { try? file.close() }
+                guard let data = try? file.read(upToCount: 16385), data.count <= 16384,
+                      let text = String(data: data, encoding: .utf8) else {
+                    store.notice = "请选择 16 KB 以内的 UTF-8 文本文件。"
+                    return
+                }
+                insertText(text)
             }
         }
+    }
+
+    private func recognize(_ data: Data) async {
+        let conversation = store.selectedConversationID
+        guard let text = try? await LocalCapture.recognize(data), !text.isEmpty else {
+            store.notice = "没有识别到文字。"
+            return
+        }
+        guard conversation == store.selectedConversationID, !Task.isCancelled else { return }
+        insertText(text)
+    }
+
+    private func insertText(_ text: String) {
+        store.draft += (store.draft.isEmpty ? "" : "\n") + ChatTimeline.quote(text)
+        store.saveDraft()
     }
 
     private var floatingTopBar: some View {
@@ -422,7 +489,7 @@ private struct EmptyMinimalPromptView: View {
 @MainActor
 private struct VoiceQuickSheet: View {
     let connected: Bool
-    let onNewChat: () -> Void
+    let onDictate: () -> Void
     let onReconnect: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -454,12 +521,12 @@ private struct VoiceQuickSheet: View {
             VStack(spacing: 10) {
                 Button {
                     if connected {
-                        onNewChat()
+                        onDictate()
                     } else {
                         onReconnect()
                     }
                 } label: {
-                    Text(connected ? "开启新对话" : "重新连接服务")
+                    Text(connected ? "打开键盘，轻点听写麦克风" : "重新连接服务")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 44)

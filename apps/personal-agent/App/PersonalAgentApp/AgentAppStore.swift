@@ -34,6 +34,15 @@ public final class AgentAppStore: ObservableObject {
     @Published public var preferences = MessageRoutingPreferences()
     @Published public var notice: String?
 
+    @Published var collaboration: [AgentSyncMessage] = []
+    @Published var receipts: [ExecutionReceipt] = []
+    @Published var sendingKey: String?
+    private var submitClient: UnixDomainSocketIPCClient?
+    private var loadToken = UUID()
+    var currentGeneration: TaskRecord? {
+        guard let sendingKey else { return nil }
+        return tasks.first { $0.idempotencyKey == sendingKey && $0.state == .planning && $0.conversationID == selectedConversationID }
+    }
     private var ipcClient: UnixDomainSocketIPCClient?
     private let draftStore: DraftStore
     #if canImport(UIKit)
@@ -68,6 +77,8 @@ public final class AgentAppStore: ObservableObject {
                 sharedSecret: secret
             )
             try await client.authenticate()
+            submitClient = UnixDomainSocketIPCClient(socketPath: negotiator.agentdSocketPath,
+                clientName: "PersonalAgentApp", sharedSecret: secret)
             self.ipcClient = client
             self.daemonGenerationID = await client.daemonGenerationID
             self.connected = true
@@ -99,6 +110,13 @@ public final class AgentAppStore: ObservableObject {
 
     public func openConversation(_ conversation: ConversationRecord?) {
         saveDraft()
+        loadToken = UUID()
+        messages = []
+        streamingDraftText = ""
+        streamingMessageID = nil
+        collaboration = []
+        receipts = []
+        pendingApprovals = []
         selectedConversationID = conversation?.id
         draft = draftStore.draft(for: conversation?.id)
         if let id = conversation?.id {
@@ -116,13 +134,17 @@ public final class AgentAppStore: ObservableObject {
 
     public func sendCurrentDraft() async {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let client = ipcClient else { return }
+        guard !sending, connected, !trimmed.isEmpty, let client = submitClient else { return }
+        let target = selectedConversationID ?? UUID().uuidString
+        draftStore.save("", for: selectedConversationID)
+        selectedConversationID = target
         sending = true
         let outgoingText = trimmed
         let clientMessageID = "msg_\(UUID().uuidString)"
         draft = ""
         draftStore.save("", for: selectedConversationID)
-        defer { sending = false }
+        sendingKey = "msg:\(target):\(clientMessageID)"
+        defer { sending = false; sendingKey = nil }
 
         do {
             let req = SubmitMessageRequest(
@@ -132,7 +154,7 @@ public final class AgentAppStore: ObservableObject {
                 preferences: preferences
             )
             let res: SubmitMessageResponse = try await client.call(.submitMessage, payload: req)
-            selectedConversationID = res.conversationID
+            guard selectedConversationID == target else { await loadConversations(); return }
             streamingDraftText = ""
             streamingMessageID = nil
             await loadConversation(id: res.conversationID)
@@ -141,8 +163,14 @@ public final class AgentAppStore: ObservableObject {
             await loadPermissions()
             await loadDiagnostics()
         } catch {
-            draft = outgoingText
-            draftStore.save(outgoingText, for: selectedConversationID)
+            if selectedConversationID == target {
+                draft = outgoingText + (draft.isEmpty ? "" : "\n" + draft)
+                saveDraft()
+                streamingDraftText = ""
+                streamingMessageID = nil
+            } else {
+                draftStore.save(outgoingText + "\n" + draftStore.draft(for: target), for: target)
+            }
             notice = "发送失败，草稿已保留：\(error.localizedDescription)"
         }
     }
@@ -162,11 +190,16 @@ public final class AgentAppStore: ObservableObject {
 
     public func loadConversation(id: String) async {
         guard let client = ipcClient else { return }
+        guard id == selectedConversationID else { return }
+        let token = UUID()
+        loadToken = token
         do {
             let res: GetConversationResponse = try await client.call(
                 .getConversation,
                 payload: GetConversationRequest(conversationID: id, limit: 100)
             )
+            guard token == loadToken, selectedConversationID == id else { return }
+            collaboration = res.collaboration ?? []
             messages = res.messages
             pendingApprovals = res.pendingApprovals
         } catch {
@@ -321,7 +354,7 @@ public final class AgentAppStore: ObservableObject {
                     .subscribeEvents,
                     payload: SubscribeEventsRequest(afterSequence: self.lastEventSequence, conversationID: nil, limit: 100)
                 ) {
-                    self.lastEventSequence = res.latestSequence
+                    self.lastEventSequence = res.events.last?.sequence ?? res.latestSequence
                     for ev in res.events {
                         self.applyEvent(ev)
                     }
@@ -333,16 +366,28 @@ public final class AgentAppStore: ObservableObject {
 
     private func applyEvent(_ event: AgentEventEnvelope) {
         switch event.kind {
+        case .messageAccepted:
+            if event.conversationID == selectedConversationID, let msg = event.message,
+               !messages.contains(where: { $0.id == msg.id }) { messages.append(msg) }
+        case .proactiveNotification:
+            if let id = event.conversationID, id == selectedConversationID {
+                Task { await loadConversation(id: id) }
+            }
+        case .toolReceipt:
+            if event.conversationID == selectedConversationID, let receipt = event.receipt,
+               !receipts.contains(where: { $0.id == receipt.id }) { receipts.append(receipt) }
         case .assistantStreamDelta:
-            if event.conversationID == selectedConversationID, let delta = event.textDelta {
+            let completed = Set(messages.filter { $0.source != .user }.compactMap(\.taskID))
+            if let next = ChatTimeline.append(event, to: streamingDraftText, streamID: streamingMessageID,
+                                              conversation: selectedConversationID, completed: completed) {
                 streamingMessageID = event.messageID
-                streamingDraftText.append(delta)
+                streamingDraftText = next
             }
         case .assistantFinalized:
             if event.conversationID == selectedConversationID, let msg = event.message {
-                streamingDraftText = ""
-                streamingMessageID = nil
                 if !messages.contains(where: { $0.id == msg.id }) {
+                    streamingDraftText = ""
+                    streamingMessageID = nil
                     messages.append(msg)
                 }
             }

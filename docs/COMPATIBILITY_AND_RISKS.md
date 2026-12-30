@@ -1,13 +1,13 @@
-# Compatibility Matrix, Known Risks & Unverified Capabilities (`v0.1.0-alpha.1`)
+# Compatibility Matrix, Known Risks & Unverified Capabilities (`v0.1.0-alpha.2`)
 
 ## Verification Status Boundary
 
 - **Verified in CI**: Compilation from source (`swiftc`, `clang`, `clang++`, Zig/OpenTUI, Theos, MSVC/CMake), host unit suites (Swift 6, Python 3.9/3.12, C++17 CTest, ObjC host validator, Bun TUI checks), fixture & security adversarial suites, cross-module offline contract & MCP stdio integration, Mach-O/entitlement/codesign inspection, and real `dpkg` dependency/file-conflict/upgrade/rollback simulation for both Rootless (`iphoneos-arm64`) and RootHide (`iphoneos-arm64e`).
-- **NOT Verified in This Round (`UNVERIFIED ON DEVICE`)**: No vPhone and no physical iPhone testing was performed for `v0.1.0-alpha.1`.
+- **NOT Verified in This Round (`UNVERIFIED ON DEVICE`)**: No vPhone and no physical iPhone testing was performed for `v0.1.0-alpha.2`.
 
 ## Platform Compatibility Matrix
 
-| Capability | iOS 16.1+ Rootless (`iphoneos-arm64`) | iOS 26.6.2 RootHide (`iphoneos-arm64e`) | Status in `v0.1.0-alpha.1` |
+| Capability | iOS 16.1+ Rootless (`iphoneos-arm64`) | iOS 26.6.2 RootHide (`iphoneos-arm64e`) | Status in `v0.1.0-alpha.2` |
 |---|---|---|---|
 | `PersonalAgent.app` SwiftUI UI + Markdown | Fallback chrome (`.safeAreaInset`, `.regularMaterial`) | Native Liquid Glass (`.safeAreaBar`, `.glassEffect`, `.buttonStyle(.glass)`) | `BUILD_PASSED` (`nm`/`vtool`/`otool` verified), **unverified on device** |
 | `PersonalAgentWidgets.appex` + `AppIntents` | Legacy bundle (`StatusWidget` + `TaskLiveActivity`); `AlarmKit` weak-linked | iOS 26 bundle adding `AlarmKit` Live Activity | `BUILD_PASSED`, **unverified on device** |

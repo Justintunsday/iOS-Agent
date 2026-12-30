@@ -1,6 +1,6 @@
 # Rootless (`iphoneos-arm64`) Installation, Upgrade & Rollback Guide
 
-> **ALPHA WARNING (`v0.1.0-alpha.1` — `UNVERIFIED ON DEVICE`)**
+> **ALPHA WARNING (`v0.1.0-alpha.2` — `UNVERIFIED ON DEVICE`)**
 > This bundle was verified offline in CI only. Do **NOT** mix `iphoneos-arm64` (Rootless) packages with `iphoneos-arm64e` (RootHide) packages on the same device.
 
 ## Target Environment
@@ -24,7 +24,7 @@ dpkg -i \
   debs/opencode_2.6.7-2+iosagent0.1.0~alpha.1_iphoneos-arm64.deb \
   debs/ios-control-bridge_0.13.0+iosagent0.1.0~alpha.1_iphoneos-arm64.deb \
   debs/io.github.justintunsday.iosremotebridge.opencode_0.1.0+iosagent0.1.0~alpha.1_iphoneos-arm64.deb \
-  debs/com.personalagent.ios_0.7.1+iosagent0.1.0~alpha.1_iphoneos-arm64.deb
+  debs/com.personalagent.ios_0.7.1+iosagent0.1.0~alpha.2_iphoneos-arm64.deb
 ```
 
 Notes:
@@ -46,7 +46,7 @@ Notes:
 
 ## 4. Upgrading from Standalone Upstream Releases
 
-All `v0.1.0-alpha.1` package versions sort strictly higher than their standalone predecessors (`0.7.0-ios26-native`, `0.13.0`, `0.1.0~dev`, `2.6.7-2`) while keeping `node26 (= 26.13.0-2)` pinned. User SQLite databases, memory, Keychain credentials, and pairing configs under `/var/mobile/Library/...` are preserved across upgrades.
+All `v0.1.0-alpha.2` package versions sort strictly higher than their standalone predecessors (`0.7.0-ios26-native`, `0.13.0`, `0.1.0~dev`, `2.6.7-2`) while keeping `node26 (= 26.13.0-2)` pinned. User SQLite databases, memory, Keychain credentials, and pairing configs under `/var/mobile/Library/...` are preserved across upgrades.
 
 ## 5. Rollback / Removal
 

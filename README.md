@@ -2,8 +2,10 @@
 
 Unified native personal AI agent monorepo for jailbroken iOS — combining the native SwiftUI **PersonalAgent** application, authoritative non-root **`agentd`** / **`agent-execd`** daemons, **Control API** system bridge, **Remote Visual** (`IRB1` / `mobile-use`) automation module, and **OpenCode / Node.js 26** runtime packaging under one versioned codebase, contract suite, and GitHub Actions release pipeline.
 
-> **Alpha Status (`v0.1.0-alpha.1` — `UNVERIFIED ON DEVICE`)**
+> **Alpha Status (`v0.1.0-alpha.2` — `UNVERIFIED ON DEVICE`)**
 > All modules are built from source and verified offline via host unit tests, fixture tests, cross-module contract tests, Mach-O/entitlement audits, and isolated `dpkg` dependency/conflict/upgrade/rollback simulations. **No vPhone or physical iPhone tests were executed in this release.**
+[TUTU persona](apps/personal-agent/persona.md) · [iOS interaction notes](docs/IOS_INTERACTION.md) · [agent-sync v1](docs/AGENT_SYNC.md)
+
 
 ## Architecture Overview
 

@@ -1,6 +1,6 @@
 # RootHide (`iphoneos-arm64e`) Installation, Upgrade & Rollback Guide
 
-> **ALPHA WARNING (`v0.1.0-alpha.1` — `UNVERIFIED ON DEVICE`)**
+> **ALPHA WARNING (`v0.1.0-alpha.2` — `UNVERIFIED ON DEVICE`)**
 > This bundle was built with Xcode 26.2 (`iPhoneOS 26.2 SDK`, `minos=16.1`) and verified offline in CI only. **iOS 26.6.2 / RootHide runtime behavior has NOT been verified on a real device or vPhone.** Do **NOT** mix `iphoneos-arm64e` (RootHide) packages with `iphoneos-arm64` (Rootless) packages.
 
 ## Target Environment
@@ -24,7 +24,7 @@ dpkg -i \
   debs/opencode_2.6.7-2+iosagent0.1.0~alpha.1_iphoneos-arm64e.deb \
   debs/ios-control-bridge_0.13.0+iosagent0.1.0~alpha.1_iphoneos-arm64e.deb \
   debs/io.github.justintunsday.iosremotebridge.opencode_0.1.0+iosagent0.1.0~alpha.1_iphoneos-arm64e.deb \
-  debs/com.personalagent.ios_0.7.1+iosagent0.1.0~alpha.1_iphoneos-arm64e.deb
+  debs/com.personalagent.ios_0.7.1+iosagent0.1.0~alpha.2_iphoneos-arm64e.deb
 ```
 
 Notes:

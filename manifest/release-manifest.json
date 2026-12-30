@@ -1,7 +1,7 @@
 {
   "schema": "ios-agent.release-manifest.v1",
-  "release_version": "0.1.0-alpha.1",
-  "release_tag": "v0.1.0-alpha.1",
+  "release_version": "0.1.0-alpha.2",
+  "release_tag": "v0.1.0-alpha.2",
   "prerelease": true,
   "device_verification_status": "UNVERIFIED_ON_DEVICE",
   "device_verification_note": "Offline CI compilation, host tests, fixture tests, cross-module contract tests, and coordinated package verification only. No vPhone or physical iPhone tests were performed in this Alpha release.",
@@ -11,14 +11,14 @@
       "debian_architecture": "iphoneos-arm64",
       "prefix": "var/jb/",
       "target_ios": "iOS 16.1+ (Dopamine Rootless compat baseline; iOS 16.1.1/20B101 legacy verified)",
-      "bundle_zip": "iOS-Agent-v0.1.0-alpha.1-Rootless-arm64.zip"
+      "bundle_zip": "iOS-Agent-v0.1.0-alpha.2-Rootless-arm64.zip"
     },
     "roothide": {
       "scheme": "roothide",
       "debian_architecture": "iphoneos-arm64e",
       "prefix": "",
       "target_ios": "iOS 16.1+ / iOS 26.6.2 (RootHide primary target; iOS 26 runtime UNVERIFIED ON DEVICE)",
-      "bundle_zip": "iOS-Agent-v0.1.0-alpha.1-RootHide-arm64e.zip"
+      "bundle_zip": "iOS-Agent-v0.1.0-alpha.2-RootHide-arm64e.zip"
     }
   },
   "modules": {
@@ -26,7 +26,7 @@
       "path": "apps/personal-agent",
       "role": "Primary SwiftUI App entry point + agentd authoritative state/policy/conversation daemon + agent-execd restricted execution broker",
       "package_id": "com.personalagent.ios",
-      "package_version": "0.7.1+iosagent0.1.0~alpha.1",
+      "package_version": "0.7.1+iosagent0.1.0~alpha.2",
       "upstream_predecessor_version": "0.7.0-ios26-native",
       "source_repo": "Justintunsday/personal-agent-ios",
       "source_pr": 1,

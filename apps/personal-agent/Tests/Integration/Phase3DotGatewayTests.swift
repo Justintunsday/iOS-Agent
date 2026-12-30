@@ -716,3 +716,75 @@ final class Phase3DotGatewayTests: XCTestCase {
         XCTAssertEqual(DotSyncCoordinator.recommendedSyncIntervalSeconds(for: .failureBackoff(consecutiveFailures: 12)), 300.0)
     }
 }
+
+extension Phase3DotGatewayTests {
+    func testSignedSyncOfflineRecoveryAndConversationIsolation() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let server = try LocalMockDotsBridgeServer(tempDir: tmp)
+        defer { server.stop() }
+        let path = tmp.appendingPathComponent("sync.sqlite").path
+        let (agent, db, _) = try await makeStack(dbPath: path, bridgeURL: server.baseURL, apiKey: server.apiKey)
+        let response = try await agent.submitMessage(.init(conversationID: "chat", text: "你好"))
+        let task = try XCTUnwrap(response.task)
+        let access = SyncAccess(subscription: "fixture", secret: UUID().uuidString,
+                                grants: ["chat": [.background, .progress, .preferences]])
+        let sync = await agent.dotCoordinator
+        await sync.enableSync(access)
+        try await sync.requestContext(task: task, scope: .progress, localOnly: true)
+        try await sync.requestContext(task: task, scope: .preferences, localOnly: false)
+        try await sync.requestContext(task: task, scope: .advice, localOnly: false)
+        for _ in 0..<2 { try await sync.requestContext(task: task, scope: .background, localOnly: false) }
+        let pending = try await db.listPendingOutbox(targetService: "agent-sync")
+        XCTAssertEqual(pending.count, 1)
+        let query = try XCTUnwrap(access.verify(try XCTUnwrap(pending.first).payloadJSON))
+        XCTAssertEqual(query.source, "flash")
+        XCTAssertEqual(query.payload.text, "latest")
+        let (restarted, _, _) = try await makeStack(dbPath: path, bridgeURL: server.baseURL, apiKey: server.apiKey)
+        let recovered = await restarted.dotCoordinator
+        await recovered.enableSync(access)
+        try await recovered.pumpSync()
+        let answer = AgentSyncMessage(conversation: "chat", source: "tutu", type: .answer,
+            correlation: query.correlation_id, scope: .background, payload: .init(revision: 1, text: "背景"))
+        let forged = SyncAccess(subscription: "fixture", secret: UUID().uuidString, grants: access.grants)
+        XCTAssertNil(access.verify(try forged.sign(answer)))
+        try await server.inject(kind: "reply", requestID: nil, text: access.sign(answer), channel: "agent-sync")
+        try await server.setFailAck(true)
+        do { try await recovered.pumpSync(); XCTFail("expected ACK outage") } catch {}
+        let committed = try await recovered.context(for: "chat")
+        XCTAssertEqual(committed, [answer])
+        try await server.setFailAck(false)
+        for revision in [3, 2, 3] {
+            let push = AgentSyncMessage(conversation: "chat", source: "tutu", type: .task_status,
+                correlation: task.id, scope: .progress, payload: .init(revision: revision, text: "进展"))
+            try await server.inject(kind: "push", requestID: nil, text: access.sign(push), channel: "agent-sync")
+        }
+        try await server.inject(kind: "push", requestID: nil, text: access.sign(query), channel: "agent-sync")
+        try await recovered.pumpSync()
+        try await recovered.pumpSync()
+        let view = try await restarted.getConversation(.init(conversationID: "chat"))
+        XCTAssertEqual(view.collaboration?.map { $0.payload.revision }, [1, 3])
+        XCTAssertEqual(view.messages.filter { $0.source == .user }.count, 1)
+        let other = try await recovered.context(for: "other")
+        XCTAssertTrue(other.isEmpty)
+        let count = try await server.fetchSubmitCount()
+        XCTAssertEqual(count, 1)
+    }
+
+    func testPersonaAndTimeline() {
+        let system = FlashPromptBuilder.buildSystemPrompt(capabilitiesSummary: "", memoriesSummary: "")
+        for marker in ["TUTU", "ANSWER:", "JSON", Persona.style] { XCTAssertTrue(system.contains(marker)) }
+        XCTAssertTrue(Persona.collaboration("test").hasSuffix("test"))
+        let history = [MessageRecord(conversationID: "c", source: .user, content: "第一问"),
+                       MessageRecord(id: "a", conversationID: "c", source: .flash, content: "回答"),
+                       MessageRecord(conversationID: "c", source: .user, content: "第二问")]
+        XCTAssertEqual(ChatTimeline.prompt(before: "a", in: history), "第一问")
+        XCTAssertEqual(ChatTimeline.quote("一\n二"), "> 一\n> 二\n\n")
+        let e = AgentEventEnvelope(sequence: 1, kind: .assistantStreamDelta, conversationID: "c",
+                                   taskID: "t", messageID: "s", textDelta: "好")
+        XCTAssertEqual(ChatTimeline.append(e, to: "你", streamID: "s", conversation: "c", completed: []), "你好")
+        XCTAssertNil(ChatTimeline.append(e, to: "", streamID: nil, conversation: "c", completed: ["t"]))
+        XCTAssertNil(ChatTimeline.append(e, to: "", streamID: nil, conversation: "other", completed: []))
+    }
+}

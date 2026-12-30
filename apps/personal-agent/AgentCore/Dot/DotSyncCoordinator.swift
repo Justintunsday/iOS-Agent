@@ -86,14 +86,16 @@ public struct DotProactiveNotificationRecord: Sendable, Equatable {
 /// - Late replies arriving after `CancelTask` NEVER overwrite the cancelled final response (`ReplyCoordinator`).
 /// - Dot replies NEVER receive automatic local device execution privilege (Spec §11.6).
 public actor DotSyncCoordinator {
-    private let store: SQLiteStore
+    let store: SQLiteStore
     private let scheduler: TaskScheduler
-    private let policyEngine: PolicyEngine
+    let policyEngine: PolicyEngine
     private let replyCoordinator: ReplyCoordinator
-    private let eventBus: AgentEventBus
+    let eventBus: AgentEventBus
 
-    private var bridgeClient: (any DotsBridgeClientProtocol)?
-    private var apiKeyProvider: @Sendable () -> String?
+    var syncAccess: SyncAccess?
+    var syncing = false
+    var bridgeClient: (any DotsBridgeClientProtocol)?
+    var apiKeyProvider: @Sendable () -> String?
     private var quietHoursPolicy: QuietHoursPolicy
     private var notificationLog: [DotProactiveNotificationRecord] = []
     private var latencyByTaskID: [String: (submittedNs: UInt64, breakdown: DotLatencyBreakdown)] = [:]
@@ -197,7 +199,7 @@ public actor DotSyncCoordinator {
         // 1–3. Create stable idempotency key & persist Outbox BEFORE calling bridge (Spec §20.4)
         let idempotencyKey = "dot:\(conversationID):\(initiatingMessageID)"
         let payloadObj: [String: String] = [
-            "text": promptText,
+            "text": Persona.collaboration(promptText),
             "channel": client.config.channel,
             "task_id": taskID
         ]
@@ -232,7 +234,7 @@ public actor DotSyncCoordinator {
         let status: DotMessageStatus
         do {
             status = try await client.submitMessage(
-                text: promptText,
+                text: Persona.collaboration(promptText),
                 channel: client.config.channel,
                 subscriptionID: client.config.subscriptionID,
                 metadata: [

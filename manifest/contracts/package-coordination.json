@@ -1,6 +1,6 @@
 {
   "schema": "ios-agent.package-coordination.v1",
-  "release_version": "0.1.0-alpha.1",
+  "release_version": "0.1.0-alpha.2",
   "install_order": [
     "node26",
     "opencode",
@@ -106,7 +106,7 @@
     },
     {
       "package": "com.personalagent.ios",
-      "version": "0.7.1+iosagent0.1.0~alpha.1",
+      "version": "0.7.1+iosagent0.1.0~alpha.2",
       "predecessor_version": "0.7.0-ios26-native",
       "upgrade_relation": "gt",
       "required_depends": ["firmware (>= 16.0)"],
