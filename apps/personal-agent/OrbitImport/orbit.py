@@ -165,13 +165,14 @@ def mesh(data, with_normals=False):
     return points, indices, normals, sorted(missing)
 
 
-def anchors(data):
+def anchors(data, eye_counts=None):
     check(data[:8] == b'ORBFACE3' and struct.unpack_from('<II', data, 8) == (3, len(data)-80))
     check(digest(data[80:]) == data[16:80].decode() and len(data) >= 348)
     r = Cursor(data[80:])
     count = r.uint()
     check(0 < count <= 128)
     records = {}
+    candidates = []
     for _ in range(count):
         key = r.take(64)
         check(key not in records and all(c in b'0123456789abcdef' for c in key))
@@ -186,8 +187,25 @@ def anchors(data):
             pair.append(values[:3])
         check(pair[0][0] < 0 < pair[1][0])
         records[key] = pair
+        if eye_counts is not None:
+            # A count followed by 22-byte part records. Match side and vertex
+            # count instead of assuming lexicographic hashes encode expressions.
+            parts = Cursor(record[196:])
+            n = parts.uint()
+            check(0 < n <= 8)
+            signature = []
+            for _ in range(n):
+                side, kind, vertices, *values = struct.unpack('<BBI4f', parts.take(22))
+                check(side < 2 and all(math.isfinite(v) for v in values))
+                signature.append((side,kind,vertices))
+            if signature == [(0,5,eye_counts[0]), (1,5,eye_counts[1])] and parts.take(4) == bytes([1,1,0,0]):
+                parts.done()
+                candidates.append(pair)
     r.done()
-    # The first pair preserves the 1.2 fit, not an inferred mood or keyframe.
+    if eye_counts is not None:
+        check(len(candidates) == 1)
+        return candidates[0]
+    # Preserve the 1.2 fit for --legacy.
     return next(iter(records.values()))
 
 
@@ -223,7 +241,7 @@ def picker(data):
     return layout
 
 
-def convert(root, pink_bow):
+def convert(root, pink_bow, legacy=False):
     source = root/'OrbitResources'
     desc = json.loads(read(source/'descriptor.json', 128000))
     refs = read(source/'reference-characters.json', 256000)
@@ -233,7 +251,8 @@ def convert(root, pink_bow):
     check((appearance['shape'], appearance['eyes'], appearance['color']) == ('blossie','oval','white'))
     material = appearance['model']['materials']['body']
     check(material['surface'] == 'fur' and 0 <= material['roughness'] <= 1)
-    pair = anchors(files['fitted/balanced/blossie.orbitfaces'])
+    eye_counts = [len(mesh(files[f'meshes/balanced/eyes-oval-0-{i}.orbitmesh'])[0]) for i in range(2)]
+    pair = anchors(files['fitted/balanced/blossie.orbitfaces'], None if legacy else eye_counts)
     layers = []
 
     def add(name, role, x, y, scale):
@@ -283,7 +302,7 @@ if __name__ == '__main__':
     cli.add_argument('--pink-bow', action='store_true', help='explicit local styling, not a profile lookup')
     cli.add_argument('--legacy', action='store_true', help='static 1.2 interchange')
     args = cli.parse_args()
-    result = convert(args.bundle, args.pink_bow)
+    result = convert(args.bundle, args.pink_bow, args.legacy)
     if args.legacy:
         result['version'] = 1
     with args.output.open('xb') as f:

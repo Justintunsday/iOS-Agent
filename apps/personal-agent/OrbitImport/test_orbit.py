@@ -74,9 +74,16 @@ class Tests(unittest.TestCase):
         record = bytearray(196)
         for pos, x in [(32,-.24),(114,.24)]:
             struct.pack_into('<B12f',record,pos,1,x,0,.6,1,0,0,0,1,0,0,0,1)
+        record += struct.pack('<I',2)
+        for side in (0,1):
+            record += struct.pack('<BBI4f',side,5,42,1,1,0,0)
+        record += bytes([1,1,0,0])
         body = struct.pack('<I64sI',1,b'a'*64,len(record))+record
         data = struct.pack('<8sII64s',b'ORBFACE3',3,len(body),orbit.digest(body).encode())+body
         self.assertAlmostEqual(orbit.anchors(data)[1][0],.24)
+        self.assertAlmostEqual(orbit.anchors(data,[42,42])[0][0],-.24)
+        with self.assertRaises(ValueError):
+            orbit.anchors(data,[42,43])
         with self.assertRaises(ValueError):
             orbit.anchors(data[:-1])
 
