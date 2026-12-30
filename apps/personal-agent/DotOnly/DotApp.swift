@@ -52,23 +52,21 @@ private struct DotChat: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            GlassContainerCompat(spacing: 12) {
-                HStack(alignment: .top, spacing: 4) {
-                    Button { settings = true } label: {
-                        Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
-                    }.floatingGlassCircle().accessibilityLabel("Dot 连接设置")
-                    Spacer(minLength: 0)
-                    TutuHeader(avatar: avatar, avatarState: .resolve(connected: session.connected,
-                        sending: session.busy, processing: session.pendingID != nil, speaking: false),
-                        visible: !settings && !profile) { profile = true }
-                    Spacer(minLength: 0)
-                    Button {
-                        if session.endpoint.isEmpty { settings = true } else { session.reconnect() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                    }.floatingGlassCircle().disabled(session.busy).accessibilityLabel("重新连接 Dot")
-                }.buttonStyle(.plain)
-            }
+            HStack(alignment: .top, spacing: 4) {
+                Button { settings = true } label: {
+                    Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                }.floatingGlassCircle().accessibilityLabel("Dot 连接设置")
+                Spacer(minLength: 0)
+                TutuHeader(avatar: avatar, avatarState: .resolve(connected: session.connected,
+                    sending: session.busy, processing: session.pendingID != nil, speaking: false),
+                    visible: !settings && !profile) { profile = true }
+                Spacer(minLength: 0)
+                Button {
+                    if session.endpoint.isEmpty { settings = true } else { session.reconnect() }
+                } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                }.floatingGlassCircle().disabled(session.busy).accessibilityLabel("重新连接 Dot")
+            }.buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 12) {
@@ -118,7 +116,6 @@ private struct DotChat: View {
             do {
                 let saved = try Account.read()
                 session.configure(saved)
-                settings = saved == nil
             } catch { locked = true }
         }
         .onChange(of: phase) { next in

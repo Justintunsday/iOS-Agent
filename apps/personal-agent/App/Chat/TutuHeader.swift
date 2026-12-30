@@ -7,13 +7,19 @@ struct TutuHeader: View {
     let visible: Bool
     let open: () -> Void
 
+    #if DOT_ONLY
+    private let diameter: CGFloat = 68
+    #else
+    private let diameter: CGFloat = 46
+    #endif
+
     var body: some View {
         Button {
             open()
         } label: {
             VStack(spacing: -4) {
                 TutuAvatar(avatar: avatar, state: avatarState, visible: visible)
-                    .frame(width: 46, height: 46)
+                    .frame(width: diameter, height: diameter)
                 Text(avatar.name)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
@@ -21,6 +27,7 @@ struct TutuHeader: View {
                     .padding(.vertical, 4)
                     .floatingGlassCapsule(interactive: false)
             }
+            .fixedSize(horizontal: true, vertical: true)
             .contentShape(Rectangle())
         }
         .buttonStyle(AvatarPressStyle())

@@ -17,6 +17,11 @@ enum AvatarState: String {
     }
 
     func animates(visible: Bool, reduceMotion: Bool) -> Bool {
+        #if DOT_ONLY
+        // Even disconnected, the character breathes. The offline badge remains visible.
+        visible && !reduceMotion
+        #else
         visible && !reduceMotion && self != .offline
+        #endif
     }
 }
