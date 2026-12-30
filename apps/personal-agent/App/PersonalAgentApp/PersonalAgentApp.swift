@@ -2,6 +2,7 @@
 import Combine
 import SwiftUI
 import UIKit
+import PersonalAgentContracts
 
 /// Entry point for PersonalAgent.app (Spec §22.1–§22.3).
 /// Connects strictly to non-root `agentd` via authenticated IPC.
