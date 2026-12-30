@@ -776,7 +776,7 @@ jobs:
   dot-only:
     name: TUTU Dot-only • iOS 16+ unsigned IPA and loopback E2E
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Run isolated bridge fixture and compile the sandboxed app

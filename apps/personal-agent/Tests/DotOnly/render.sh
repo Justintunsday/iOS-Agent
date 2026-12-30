@@ -27,14 +27,14 @@ PY
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl ui "$device" appearance light
-xcrun simctl launch "$device" com.personalagent.tutudot
+xcrun simctl launch "$device" com.personalagent.tutudot --empty-account
 sleep 9
 for n in 1 2 3 4 5; do
   xcrun simctl io "$device" screenshot "$shots/live$n.png"
   sleep 0.35
 done
 xcrun simctl terminate "$device" com.personalagent.tutudot
-xcrun simctl launch "$device" com.personalagent.tutudot --static-avatar
+xcrun simctl launch "$device" com.personalagent.tutudot --empty-account --static-avatar
 sleep 5
 for n in 1 2; do
   xcrun simctl io "$device" screenshot "$shots/static$n.png"

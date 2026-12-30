@@ -114,7 +114,13 @@ private struct DotChat: View {
         .task {
             avatar.load()
             do {
+                #if targetEnvironment(simulator)
+                // A simctl ad-hoc launch has no provisioned Keychain access group.
+                // Exercise a clean first launch without touching any stored credentials.
+                let saved = try CommandLine.arguments.contains("--empty-account") ? nil : Account.read()
+                #else
                 let saved = try Account.read()
+                #endif
                 session.configure(saved)
             } catch { locked = true }
         }
