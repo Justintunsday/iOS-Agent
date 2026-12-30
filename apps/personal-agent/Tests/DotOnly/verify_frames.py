@@ -12,10 +12,10 @@ def crop(name):
     box = tuple(round(v * scale) for v in (170, 71, 232, 131))
     region = image.crop(box)
     pixels = list(region.getdata())
-    cream = sum(r > 229 and g > 210 and 165 < b < 235 and r-b > 20 for r,g,b in pixels)
+    pink = sum(r > 205 and g < 170 and b > 110 for r,g,b in pixels)
     ink = sum(max(r,g,b) < 105 for r,g,b in pixels)
-    print(name, "cream", cream, "ink", ink)
-    assert cream > len(pixels)*0.12 and ink > 60, "missing rabbit or facial features"
+    print(name, "pink", pink, "ink", ink)
+    assert pink > 250 and ink > 60, "missing synthetic mesh layers"
     return region
 
 

@@ -24,6 +24,16 @@ struct AvatarDescriptor {
         }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        #if DOT_ONLY
+        if url.pathExtension.lowercased() == "tutumesh" {
+            let image = try OrbitPortrait.read(url)
+            guard let data = image.pngData() else { throw CocoaError(.fileReadCorruptFile) }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            portrait = image
+            return
+        }
+        #endif
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -105,7 +115,12 @@ struct TutuAvatar: AvatarSurface {
                     .scaleEffect(1.045 + 0.04 * sin(time * 2.4))
             }
         } else {
+            #if DOT_ONLY
+            Text("导入").font(.caption.bold()).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.thinMaterial)
+            #else
             face(time)
+            #endif
         }
     }
 
@@ -152,6 +167,15 @@ struct TutuProfile: View {
     @Binding var avatar: AvatarDescriptor
     let state: AvatarState
     @Environment(\.dismiss) private var dismiss
+    #if DOT_ONLY
+    private let importTypes: [UTType] = [.data]
+    private let importLabel = "导入图片或 .tutumesh 网格"
+    private let clearLabel = "移除本机头像"
+    #else
+    private let importTypes: [UTType] = [.image]
+    private let importLabel = "从文件导入头像"
+    private let clearLabel = "恢复默认头像"
+    #endif
     @State private var importing = false
     @State private var failed = false
 
@@ -169,9 +193,9 @@ struct TutuProfile: View {
                     .frame(maxWidth: .infinity)
                 }
                 Section {
-                    Button("从文件导入头像") { importing = true }
+                    Button(importLabel) { importing = true }
                     if avatar.portrait != nil {
-                        Button("恢复默认头像", role: .destructive) { replace(nil) }
+                        Button(clearLabel, role: .destructive) { replace(nil) }
                     }
                 } footer: {
                     Text("仅在本机保存缩略图，不随对话同步。")
@@ -182,7 +206,7 @@ struct TutuProfile: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
+            .fileImporter(isPresented: $importing, allowedContentTypes: importTypes) { result in
                 switch result {
                 case .success(let url): replace(url)
                 case .failure: failed = true

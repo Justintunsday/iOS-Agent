@@ -5,14 +5,15 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 shots="$PWD/build/dot-render"
 mkdir -p "$shots"
-unzip -q build/dot-only/TutuDot-1.1-iOS16-unsigned.ipa -d "$out"
+unzip -q build/dot-only/TutuDot-1.2-iOS16-unsigned.ipa -d "$out"
 app="$out/Payload/TutuDot.app"
 plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 export SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
 flags=(-swift-version 6 -parse-as-library -sdk "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -O)
 xcrun swiftc "${flags[@]}" -module-name PersonalAgentContracts -emit-module \
   -emit-module-path "$out/PersonalAgentContracts.swiftmodule" -emit-object Contracts/Tools/DotContracts.swift -o "$out/contracts.o"
-xcrun swiftc "${flags[@]}" -D DOT_ONLY -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
+xcrun clang -isysroot "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -std=c11 -O2 -c OrbitImport/Portrait.c -o "$out/portrait.o"
+xcrun swiftc "${flags[@]}" -D DOT_ONLY -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
   Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,DotApp}.swift \
   App/Chat/{AvatarState,PlatformAppearance,TutuAvatar,TutuHeader}.swift -o "$app/TutuDot"
 codesign --force --sign - "$app"
@@ -27,6 +28,8 @@ PY
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl ui "$device" appearance light
+container=$(xcrun simctl get_app_container "$device" com.personalagent.tutudot data)
+python3 OrbitImport/test_orbit.py --fixture "$container/Documents/probe.tutumesh"
 python3 -m venv "$out/venv"
 "$out/venv/bin/pip" install -q "Pillow<14"
 wait_for_home() {
@@ -40,7 +43,7 @@ wait_for_home() {
   echo "Home screen never rendered"
   return 1
 }
-xcrun simctl launch "$device" com.personalagent.tutudot --empty-account
+xcrun simctl launch "$device" com.personalagent.tutudot --empty-account --import-fixture
 wait_for_home
 for n in 1 2 3 4 5; do
   xcrun simctl io "$device" screenshot "$shots/live$n.png"

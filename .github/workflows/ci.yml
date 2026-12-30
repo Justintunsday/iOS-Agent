@@ -65,6 +65,7 @@ jobs:
         working-directory: apps/personal-agent
         run: |
           python scripts/persona.py --check
+          python OrbitImport/test_orbit.py
           python -m unittest discover -s Tests/Fixtures -v
           python Packaging/RootHide/package_deb.py --scheme both --output-dir build/ci-layout-debs
           python Packaging/RootHide/verify_package.py build/ci-layout-debs/*.deb
@@ -787,8 +788,8 @@ jobs:
           bash scripts/build_dot_only.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: TutuDot-1.1-iOS16-unsigned
-          path: apps/personal-agent/build/dot-only/TutuDot-1.1-iOS16-unsigned.ipa
+          name: TutuDot-1.2-iOS16-unsigned
+          path: apps/personal-agent/build/dot-only/TutuDot-1.2-iOS16-unsigned.ipa
           if-no-files-found: error
       - name: Measure live and static avatar on the Dot chat home screen
         working-directory: apps/personal-agent
