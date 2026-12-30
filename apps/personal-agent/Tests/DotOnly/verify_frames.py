@@ -23,6 +23,10 @@ def changed(a, b):
     return sum(sum(p) > 90 for p in ImageChops.difference(a, b).getdata())
 
 
+if sys.argv[2:] == ["--probe"]:
+    crop("probe.png")
+    sys.exit(0)
+
 frames = [crop(f"live{i}.png") for i in range(1, 6)]
 motion = max(changed(frames[0], other) for other in frames[1:])
 static = changed(crop("static1.png"), crop("static2.png"))

@@ -27,19 +27,30 @@ PY
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl ui "$device" appearance light
+python3 -m venv "$out/venv"
+"$out/venv/bin/pip" install -q "Pillow<14"
+wait_for_home() {
+  for attempt in {1..15}; do
+    sleep 3
+    xcrun simctl io "$device" screenshot "$out/probe.png"
+    if "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$out" --probe; then
+      return
+    fi
+  done
+  echo "Home screen never rendered"
+  return 1
+}
 xcrun simctl launch "$device" com.personalagent.tutudot --empty-account
-sleep 9
+wait_for_home
 for n in 1 2 3 4 5; do
   xcrun simctl io "$device" screenshot "$shots/live$n.png"
   sleep 0.35
 done
 xcrun simctl terminate "$device" com.personalagent.tutudot
 xcrun simctl launch "$device" com.personalagent.tutudot --empty-account --static-avatar
-sleep 5
+wait_for_home
 for n in 1 2; do
   xcrun simctl io "$device" screenshot "$shots/static$n.png"
   sleep 0.7
 done
-python3 -m venv "$out/venv"
-"$out/venv/bin/pip" install -q Pillow
 "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots"
