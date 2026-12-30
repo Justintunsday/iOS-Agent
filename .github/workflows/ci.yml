@@ -109,6 +109,8 @@ jobs:
         run: |
           swift build
           swift test --verbose
+          swiftc App/Chat/AvatarState.swift Tests/Avatar/main.swift -o "$RUNNER_TEMP/avatar-tests"
+          "$RUNNER_TEMP/avatar-tests"
 
       - name: Smoke-test agentd & agent-execd binaries and dry-run host verification
         working-directory: apps/personal-agent
