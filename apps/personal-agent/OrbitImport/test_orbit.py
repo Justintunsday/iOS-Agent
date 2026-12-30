@@ -10,10 +10,15 @@ from pathlib import Path
 import orbit
 
 
-def fixture():
+def fixture(live=False):
     layers = []
     for x,y,w,h,z in [(0,0,.92,.92,.24),(-.32,.1,.18,.26,0),(.32,.1,.18,.26,0),(0,-.55,.55,.15,0)]:
         layers.append(dict(points=[[x-w,y,z],[x,y+h,z],[x+w,y,z],[x,y-h,z]],indices=[0,1,2,0,2,3]))
+    if live:
+        for layer in layers:
+            layer['normals'] = [[0,0,1]]*4
+        return orbit.encode(dict(version=2, layers=layers, roughness=.85, reflectance=.42,
+                                 anchors=[[-.32,.1,.5],[.32,.1,.5]]))
     return orbit.encode(dict(layers=layers, roughness=.5))
 
 
@@ -39,6 +44,42 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             orbit.unpack(packed,2)
 
+    def test_live(self):
+        with tempfile.TemporaryDirectory() as root:
+            lib = str(Path(root)/'live.so')
+            subprocess.run(['cc','-std=c11','-Wall','-Werror','-O2','-shared','-fPIC',
+                            str(Path(__file__).with_name('Live.c')),'-lm','-o',lib],check=True)
+            draw = ctypes.CDLL(lib).tutu_frame
+            draw.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
+                             ctypes.c_double, ctypes.c_int, ctypes.c_double]
+            out = ctypes.create_string_buffer(256*256*4)
+            valid = fixture(True)
+            def render(t, activity=0, tap=-1):
+                self.assertEqual(draw(bytes(valid),len(valid),out,len(out),t,activity,tap),1)
+                return out.raw
+            rest = render(0)
+            self.assertEqual(rest, render(0))
+            self.assertNotEqual(rest, render(.7))
+            self.assertNotEqual(rest, render(0,0,.15))
+            self.assertNotEqual(render(.5), render(.5,1))
+            self.assertNotEqual(render(.5), render(.5,2))
+            def eyes(frame):
+                return sum(a == 255 and r < 50 for r,a in zip(frame[::4],frame[3::4]))
+            self.assertLess(eyes(render(2.4)),eyes(rest)*.2)
+            for data in (valid[:-1],valid+b'x',fixture(),valid[:8],valid[:16]+struct.pack('<f',float('nan'))+valid[20:],
+                         valid[:100]+bytes(12)+valid[112:],valid[:148]+b'\xff\xff'+valid[150:]):
+                self.assertEqual(draw(bytes(data),len(data),out,len(out),0,0,-1),0)
+
+    def test_face_directory(self):
+        record = bytearray(196)
+        for pos, x in [(32,-.24),(114,.24)]:
+            struct.pack_into('<B12f',record,pos,1,x,0,.6,1,0,0,0,1,0,0,0,1)
+        body = struct.pack('<I64sI',1,b'a'*64,len(record))+record
+        data = struct.pack('<8sII64s',b'ORBFACE3',3,len(body),orbit.digest(body).encode())+body
+        self.assertAlmostEqual(orbit.anchors(data)[1][0],.24)
+        with self.assertRaises(ValueError):
+            orbit.anchors(data[:-1])
+
     def test_renderer(self):
         with tempfile.TemporaryDirectory() as root:
             lib = str(Path(root)/'test.so')
@@ -58,6 +99,6 @@ class Tests(unittest.TestCase):
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--fixture']:
-        Path(sys.argv[2]).write_bytes(fixture())
+        Path(sys.argv[2]).write_bytes(fixture(True))
     else:
         unittest.main()

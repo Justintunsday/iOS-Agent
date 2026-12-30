@@ -8,17 +8,58 @@ struct AvatarDescriptor {
     let name = "TUTU"
     private(set) var portrait: UIImage?
 
-    private var file: URL {
+    #if DOT_ONLY
+    private(set) var mesh: OrbitPortrait?
+    #endif
+
+    private var legacyFile: URL {
         URL.applicationSupportDirectory.appendingPathComponent("tutu-portrait.png")
     }
 
+    private var file: URL {
+        #if DOT_ONLY
+        URL.applicationSupportDirectory.appendingPathComponent("tutu-portrait.data")
+        #else
+        legacyFile
+        #endif
+    }
+
     mutating func load() {
-        portrait = UIImage(contentsOfFile: file.path)
+        #if DOT_ONLY
+        mesh = nil
+        if FileManager.default.fileExists(atPath: file.path) {
+            guard let bytes = try? OrbitPortrait.read(file) else { return }
+            let model = OrbitPortrait(data: bytes)
+            if model.live {
+                portrait = model.image(model.pixels(time: 0, activity: 0, tap: -1))
+                if portrait != nil { mesh = model }
+            } else {
+                portrait = UIImage(data: bytes)
+            }
+            return
+        }
+        #endif
+        portrait = UIImage(contentsOfFile: legacyFile.path)
+    }
+
+    private func save(_ bytes: Data) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: file, options: [.atomic, .completeFileProtection])
+        #if DOT_ONLY
+        if FileManager.default.fileExists(atPath: legacyFile.path) {
+            try? FileManager.default.removeItem(at: legacyFile)
+        }
+        #endif
     }
 
     mutating func replace(with url: URL?) throws {
         guard let url else {
-            try FileManager.default.removeItem(at: file)
+            for url in Set([file, legacyFile]) where FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            #if DOT_ONLY
+            mesh = nil
+            #endif
             portrait = nil
             return
         }
@@ -26,10 +67,11 @@ struct AvatarDescriptor {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         #if DOT_ONLY
         if url.pathExtension.lowercased() == "tutumesh" {
-            let image = try OrbitPortrait.read(url)
-            guard let data = image.pngData() else { throw CocoaError(.fileReadCorruptFile) }
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            let model = OrbitPortrait(data: try OrbitPortrait.read(url))
+            guard let image = model.image(model.pixels(time: 0, activity: 0, tap: -1)),
+                  let data = (model.live ? Optional(model.data) : image.pngData()) else { throw CocoaError(.fileReadCorruptFile) }
+            try save(data)
+            mesh = model.live ? model : nil
             portrait = image
             return
         }
@@ -42,8 +84,10 @@ struct AvatarDescriptor {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let pixels = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
               let data = UIImage(cgImage: pixels).pngData() else { throw CocoaError(.fileReadCorruptFile) }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        try save(data)
+        #if DOT_ONLY
+        mesh = nil
+        #endif
         portrait = UIImage(cgImage: pixels)
     }
 }
@@ -81,13 +125,21 @@ struct TutuAvatar: AvatarSurface {
         // Keep a stable parent across static/live transitions. A Group forwards
         // appearance callbacks to the changing child, feeding back into appeared.
         ZStack {
-            if live {
-                TimelineView(.animation(minimumInterval: 1.0 / 15)) { tick in
-                    artwork(tick.date.timeIntervalSinceReferenceDate)
+            #if DOT_ONLY
+            if let mesh = avatar.mesh, let portrait = avatar.portrait {
+                if live {
+                    LivePortrait(mesh: mesh, fallback: portrait, state: state).id(mesh.id)
+                } else {
+                    Image(uiImage: portrait).resizable().scaledToFit()
                 }
-            } else {
+            } else if avatar.portrait == nil {
                 artwork(0)
+            } else {
+                scheduledArtwork(live)
             }
+            #else
+            scheduledArtwork(live)
+            #endif
         }
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(.white.opacity(0.6), lineWidth: 1))
@@ -104,6 +156,17 @@ struct TutuAvatar: AvatarSurface {
         .accessibilityValue(state.rawValue)
         .onAppear { appeared = true }
         .onDisappear { appeared = false }
+    }
+
+    @ViewBuilder
+    private func scheduledArtwork(_ live: Bool) -> some View {
+        if live {
+            TimelineView(.animation(minimumInterval: 1.0 / 15)) { tick in
+                artwork(tick.date.timeIntervalSinceReferenceDate)
+            }
+        } else {
+            artwork(0)
+        }
     }
 
     @ViewBuilder
@@ -198,7 +261,11 @@ struct TutuProfile: View {
                         Button(clearLabel, role: .destructive) { replace(nil) }
                     }
                 } footer: {
+                    #if DOT_ONLY
+                    Text("动态网格或图片仅存于本机，不随对话同步。轻点上方头像查看反应。")
+                    #else
                     Text("仅在本机保存缩略图，不随对话同步。")
+                    #endif
                 }
             }
             .navigationTitle("TUTU 资料")

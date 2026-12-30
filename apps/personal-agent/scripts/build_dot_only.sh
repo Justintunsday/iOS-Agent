@@ -23,7 +23,8 @@ compile "$out/ios" "${flags[@]}"
 app="$out/Payload/TutuDot.app"
 mkdir -p "$app" build/dot-only
 xcrun clang -isysroot "$SDKROOT" -target "arm64-apple-ios16.0" -std=c11 -O2 -c OrbitImport/Portrait.c -o "$out/portrait.o"
-xcrun swiftc -swift-version 6 -parse-as-library "${flags[@]}" -D DOT_ONLY -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 \
+xcrun clang -isysroot "$SDKROOT" -target "arm64-apple-ios16.0" -std=c11 -O2 -c OrbitImport/Live.c -o "$out/live.o"
+xcrun swiftc -swift-version 6 -parse-as-library "${flags[@]}" -D DOT_ONLY -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" "$out/live.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 \
     -I "$out/ios" "$out/ios/DotContracts.o" "${sources[@]}" DotOnly/DotApp.swift \
     App/Chat/{AvatarState,PlatformAppearance,TutuAvatar,TutuHeader}.swift \
     -o "$app/TutuDot"
@@ -33,7 +34,7 @@ app = pathlib.Path(sys.argv[1])
 with (app/'Info.plist').open('wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='com.personalagent.tutudot', CFBundleName='TutuDot',
         CFBundleDisplayName='TUTU Dot', CFBundleExecutable='TutuDot', CFBundlePackageType='APPL',
-        CFBundleVersion='3', CFBundleShortVersionString='1.2', CFBundleInfoDictionaryVersion='6.0',
+        CFBundleVersion='4', CFBundleShortVersionString='1.3', CFBundleInfoDictionaryVersion='6.0',
         CFBundleSupportedPlatforms=['iPhoneOS'], UIDeviceFamily=[1,2], MinimumOSVersion='16.0',
         LSRequiresIPhoneOS=True, UILaunchScreen={}, UIApplicationSceneManifest={
         'UIApplicationSupportsMultipleScenes':False}, NSLocalNetworkUsageDescription='连接你配置的局域网 Dot 服务。'), f)
@@ -47,6 +48,6 @@ if grep -Ei 'libroot|substrate|ellekit|/var/jb|/private/preboot' "$out/deps" ||
 fi
 if codesign -d "$app/TutuDot" 2>/dev/null; then codesign --remove-signature "$app/TutuDot"; fi
 if codesign -d "$app/TutuDot" 2>/dev/null; then exit 1; fi
-(cd "$out" && zip -qr TutuDot-1.2-iOS16-unsigned.ipa Payload)
-unzip -t "$out/TutuDot-1.2-iOS16-unsigned.ipa"
-cp "$out/TutuDot-1.2-iOS16-unsigned.ipa" build/dot-only/
+(cd "$out" && zip -qr TutuDot-1.3-iOS16-unsigned.ipa Payload)
+unzip -t "$out/TutuDot-1.3-iOS16-unsigned.ipa"
+cp "$out/TutuDot-1.3-iOS16-unsigned.ipa" build/dot-only/
