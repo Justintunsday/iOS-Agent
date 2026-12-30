@@ -38,12 +38,18 @@ struct ChatView: View {
         return idx < store.messages.count - 1 || !store.streamingDraftText.isEmpty
     }
 
-    private var headerBadgeTitle: String {
-        let raw = store.currentConversation?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if raw.isEmpty || raw == "新对话" {
-            return "TUTU"
-        }
-        return raw
+    @State private var showingProfile = false
+    @State private var avatar = AvatarDescriptor()
+    @ScaledMetric(relativeTo: .caption) private var badgeHeight: CGFloat = 18
+
+    private var avatarState: AvatarState {
+        let busy = activeTasks.contains { [.planning, .running, .verifying].contains($0.state) }
+        let sendingHere = store.sending && store.selectedConversationID.map {
+            store.sendingKey?.hasPrefix("msg:\($0):") == true
+        } == true
+        return .resolve(connected: store.connected, sending: sendingHere,
+                        processing: busy || !store.streamingDraftText.isEmpty,
+                        speaking: false) // Keyboard dictation is not speech playback.
     }
 
     var body: some View {
@@ -149,7 +155,7 @@ struct ChatView: View {
                                 .id("latest")
                         }
                         .padding(.horizontal, 16)
-                        .padding(.top, 98)
+                        .padding(.top, 80 + badgeHeight)
                         .frame(maxWidth: 700)
                         .frame(maxWidth: .infinity)
                     }
@@ -282,6 +288,10 @@ struct ChatView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .task { avatar.load() }
+        .sheet(isPresented: $showingProfile) {
+            TutuProfile(avatar: $avatar, state: avatarState)
+        }
         .sheet(item: $activeApproval) { approval in
             ApprovalConfirmationSheet(approval: approval)
         }
@@ -382,7 +392,7 @@ struct ChatView: View {
 
     private var floatingTopBar: some View {
         GlassContainerCompat(spacing: 12) {
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: 4) {
                 Button {
                     dismissAttachmentMenu()
                     showingHistorySheet = true
@@ -396,43 +406,32 @@ struct ChatView: View {
                 .floatingGlassCircle()
                 .accessibilityLabel("会话菜单")
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 Button {
                     dismissAttachmentMenu()
-                    onSelectConversation(nil)
+                    showingProfile = true
                 } label: {
-                    VStack(spacing: -8) {
-                        ZStack {
-                            Circle()
-                                .fill(AgentPalette.iconBacking)
-                                .frame(width: 42, height: 42)
-                                .overlay(
-                                    Circle().strokeBorder(AgentPalette.elevatedSurface, lineWidth: 2)
-                                )
-                                .shadow(color: AgentPalette.softShadow, radius: 6, x: 0, y: 2)
-
-                            Image(systemName: "cloud.fill")
-                                .font(.system(size: 19, weight: .medium))
-                                .foregroundStyle(.primary)
-                        }
-                        .zIndex(1)
-
-                        Text(headerBadgeTitle)
+                    VStack(spacing: -4) {
+                        TutuAvatar(avatar: avatar, state: avatarState, visible: !showingProfile &&
+                            !showingHistorySheet && !showingVoiceSheet && !showingCamera &&
+                            !showingPhotos && !showingFileImporter && activeApproval == nil)
+                            .frame(width: 46, height: 46)
+                        Text(avatar.name)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.primary)
                             .lineLimit(1)
-                            .frame(maxWidth: 140)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
                             .floatingGlassCapsule(interactive: false)
-                            .zIndex(2)
                     }
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("当前助手：\(headerBadgeTitle)，轻点新建对话")
+                .buttonStyle(AvatarPressStyle())
+                .accessibilityLabel("TUTU 资料")
+                .accessibilityValue(avatarState.rawValue)
+                .accessibilityIdentifier("chat.tutu.profile")
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 Button {
                     dismissAttachmentMenu()
