@@ -113,6 +113,12 @@ private struct DotChat: View {
         .sheet(isPresented: $profile) { TutuProfile(avatar: $avatar, state: session.connected ? .idle : .offline) }
         .task {
             avatar.load()
+            #if targetEnvironment(simulator)
+            if CommandLine.arguments.contains("--import-fixture") {
+                do { try avatar.replace(with: URL.documentsDirectory.appendingPathComponent("probe.tutumesh")) }
+                catch { fatalError("Invalid synthetic portrait") }
+            }
+            #endif
             do {
                 #if targetEnvironment(simulator)
                 // A simctl ad-hoc launch has no provisioned Keychain access group.

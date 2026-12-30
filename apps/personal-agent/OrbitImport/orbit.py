@@ -1,0 +1,233 @@
+"""Local, read-only subset of the 0.24 Apple resource format. Never executes a bundle."""
+import argparse
+import hashlib
+import json
+import lzma
+import math
+import struct
+from pathlib import Path
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("unsupported or damaged resource")
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read(path, cap):
+    check(path.is_file() and not path.is_symlink())
+    with path.open('rb') as f:
+        data = f.read(cap + 1)
+    check(0 < len(data) <= cap)
+    return data
+
+
+class Cursor:
+    def __init__(self, data):
+        self.data = data
+        self.pos = 0
+
+    def take(self, n):
+        check(0 <= n <= len(self.data) - self.pos)
+        self.pos += n
+        return self.data[self.pos-n:self.pos]
+
+    def uint(self, size=4):
+        return int.from_bytes(self.take(size), 'little')
+
+    def done(self):
+        check(self.pos == len(self.data))
+
+
+def unpack(data, size):
+    check(0 < size <= 2_000_000)
+    decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=32 << 20)
+    result = decoder.decompress(data, max_length=size+1)
+    check(decoder.eof and not decoder.unused_data and len(result) == size)
+    return result
+
+
+def inventory(desc, native, references):
+    check((desc['sdkVersion'], desc['schemaVersion'], desc['resourceCompatibilityVersion']) == ('0.24.0', 2, 3))
+    check(digest(native) == desc['manifest']['sha256'])
+    r = Cursor(native)
+    check(r.take(8) == b'ORBMNF4\0' and r.take(64).decode() == desc['revision'])
+    check(r.take(64).decode() == desc['geometryRevision'])
+    files = [x for x in desc['files'] if x['path'] not in ('meshes/manifest.json', 'native-resources.bin')]
+    check(r.uint() == len(files) == 182)
+    for f in files:
+        check(r.take(r.uint()).decode() == f['path'] and r.uint(8) == f['size'])
+        check(r.uint() == 64 and r.take(64).decode() == f['sha256'])
+    r.done()
+    check(files[-1]['path'] == 'reference-characters.json')
+    check(files[-1]['sha256'] in (digest(references), digest(references+b'\n')))
+    paths = [f['path'] for f in files[:-1]]
+    check(len(set(paths)) == len(paths))
+    return paths
+
+
+def blocks(data, revision, paths):
+    r = Cursor(data)
+    check(r.take(8) == b'ORBAPPL1')
+    end = 12 + r.uint()
+    check(80 < end <= 65536 and r.take(64).decode() == revision and r.uint() == 4)
+    groups = []
+    total = count = 0
+    while r.pos < end:
+        h, flag, n = r.take(64).decode(), r.uint(), r.uint()
+        check(0 < n <= 128 and count+n <= len(paths))
+        sizes = [r.uint() for _ in range(n)]
+        total += sum(sizes)
+        check(min(sizes) > 0 and total <= 16 << 20)
+        if flag:
+            # One opaque entry has no standalone XZ stream. Never use it as a mesh.
+            check((count, flag, sizes) == (23, 47, [90092]))
+        groups.append((h, flag, sizes))
+        count += n
+    check(r.pos == end and count == len(paths))
+    items = iter(paths)
+    result = {}
+    for h, flag, sizes in groups:
+        if flag:
+            next(items)
+            continue
+        raw = unpack(r.take(r.uint()), sum(sizes))
+        check(digest(raw) == h)
+        group = Cursor(raw)
+        for size in sizes:
+            key, payload = next(items), group.take(size)
+            if key.endswith('.orbitfit'):
+                check(payload[:8] == b'ORBPRST1' and payload[8:72].decode() == Path(key).stem)
+                check(int.from_bytes(payload[136:140], 'little') == len(payload)-140)
+                check(digest(payload[140:]) == payload[72:136].decode())
+            result[key] = payload
+    r.done()
+    return result
+
+
+def plane(r, n, width):
+    check(width in (2, 4) and 0 < n <= 60000)
+    data = r.take(n*width)
+    acc = 0
+    for i in range(n):
+        word = int.from_bytes(data[i::n], 'little')
+        acc = (acc + ((word >> 1) ^ -(word & 1))) % (1 << (8*width))
+        yield acc
+
+
+def mesh(data):
+    r = Cursor(data)
+    check(r.take(8) in (b'ORBITM04', b'ORBITM05'))
+    n, m = r.uint(), r.uint()
+    check(3 <= n <= 10000 and 3 <= m <= 60000 and m % 3 == 0)
+    check(r.take(12) == struct.pack('<III', 2, 0xff000000, 0))
+    check(len(data) == 44 + n*24 + m*2)
+    xyz = [struct.unpack('<%df' % n, struct.pack('<%dI' % n, *plane(r, n, 4))) for _ in range(3)]
+    check(all(math.isfinite(x) and abs(x) <= 2 for row in xyz for x in row))
+    r.take(n*12 + 16)  # additional attributes not interpreted
+    indices = list(plane(r, m, 2))
+    check(max(indices) < n)
+    r.done()
+    return list(zip(*xyz)), indices
+
+
+def anchors(data):
+    check(data[:8] == b'ORBFACE3' and struct.unpack_from('<II', data, 8) == (3, len(data)-80))
+    check(digest(data[80:]) == data[16:80].decode() and len(data) >= 348)
+    pair = []
+    for i in (184, 266):
+        check(data[i] == 1)
+        values = struct.unpack_from('<3f', data, i+1)
+        check(all(math.isfinite(v) and abs(v) < 2 for v in values))
+        pair.append(values)
+    check(pair[0][0] < 0 < pair[1][0])
+    return pair
+
+
+def picker(data):
+    r = Cursor(data)
+    check(r.take(8) == b'ORBPICK1')
+    size = r.uint()
+    decoded = unpack(r.take(r.uint()), size)
+    p = Cursor(decoded + data[r.pos:])
+    header = p.uint()+4
+    count = p.uint()
+    check(count <= 2048)
+    entries = {}
+    for _ in range(count):
+        key = p.take(p.uint()).decode()
+        check(key not in entries)
+        entries[key] = p.uint(8)
+    check(p.pos == header)
+    grid = None
+    for name, length in entries.items():
+        block = p.take(length)
+        if name == 'grids/blossie/accessory/light.json':
+            grid = json.loads(block)
+    p.done()
+    check(grid and grid['version'] == 1)
+    layout = []
+    for index, x, y in grid['entries']['blossie/accessory/bow/light']:
+        check(0 <= index < len(grid['files']))
+        _, w, h = grid['files'][index]
+        check(all(type(k) is int and 0 <= k <= 512 for k in (x, y, w, h)) and min(w,h) > 0)
+        layout.append((x+w/2, y+h/2, w))
+    check(len(layout) == 2)
+    return layout
+
+
+def convert(root, pink_bow):
+    source = root/'OrbitResources'
+    desc = json.loads(read(source/'descriptor.json', 128000))
+    refs = read(source/'reference-characters.json', 256000)
+    paths = inventory(desc, read(source/'native-resources.bin', 128000), refs)
+    files = blocks(read(source/'resources.orbitpack', 4 << 20), desc['revision'], paths)
+    appearance = next(c['appearance'] for c in json.loads(refs)['characters'] if c['id'] == 'blossie')
+    check((appearance['shape'], appearance['eyes'], appearance['color']) == ('blossie','oval','white'))
+    material = appearance['model']['materials']['body']
+    check(material['surface'] == 'fur' and 0 <= material['roughness'] <= 1)
+    pair = anchors(files['fitted/balanced/blossie.orbitfaces'])
+    layers = []
+
+    def add(name, role, x, y, scale):
+        vertices, indices = mesh(files['meshes/balanced/'+name+'.orbitmesh'])
+        check(0 < scale <= 2)
+        points = [[round(x+a*scale, 6), round(y+b*scale, 6), round(c*scale, 6)] for a,b,c in vertices]
+        layers.append(dict(role=role, points=points, indices=indices))
+
+    add('blossie', 'body', 0, 0, 1)
+    for i, (x,y,_) in enumerate(pair):
+        name = 'eyes-oval-0-'+str(i)
+        vertices, _ = mesh(files['meshes/balanced/'+name+'.orbitmesh'])
+        xs = [a[0] for a in vertices]
+        add(name, 'eye', 0, y, x/((max(xs)+min(xs))/2))
+    if pink_bow:
+        (x,y,w),(u,v,s) = picker(read(root/'OrbitThumbnails/resources.orbitpack', 2 << 20))
+        add('authored-accessories-bow-0-0', 'bow', 2*(u-x)/w, 2*(y-v)/w, s/w)
+    return dict(version=1, roughness=material['roughness'], layers=layers)
+
+
+def encode(result):
+    layers = result['layers']
+    out = bytearray(struct.pack('<8sIf', b'TUTUM01\0', len(layers), result['roughness']))
+    for layer in layers:
+        points, indices = layer['points'], layer['indices']
+        out += struct.pack('<II', len(points), len(indices))
+        for point in points:
+            out += struct.pack('<3f', *point)
+        out += struct.pack('<%dH' % len(indices), *indices)
+    return out
+
+
+if __name__ == '__main__':
+    cli = argparse.ArgumentParser()
+    cli.add_argument('bundle', type=Path)
+    cli.add_argument('output', type=Path)
+    cli.add_argument('--pink-bow', action='store_true', help='explicit local styling, not a profile lookup')
+    args = cli.parse_args()
+    result = convert(args.bundle, args.pink_bow)
+    with args.output.open('xb') as f:
+        f.write(encode(result))
