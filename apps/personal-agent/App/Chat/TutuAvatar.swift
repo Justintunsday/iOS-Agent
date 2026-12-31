@@ -10,6 +10,10 @@ struct AvatarDescriptor {
 
     #if DOT_ONLY
     private(set) var mesh: OrbitPortrait?
+    private static let bundledOptOutKey = "TutuDot.bundledPortraitHidden"
+    static var bundledPortrait: URL? {
+        Bundle.main.url(forResource: "TutuLocalPortrait", withExtension: "tutumesh")
+    }
     #endif
 
     private var legacyFile: URL {
@@ -40,6 +44,17 @@ struct AvatarDescriptor {
         }
         #endif
         portrait = UIImage(contentsOfFile: legacyFile.path)
+        #if DOT_ONLY
+        // An optional, locally packaged resource is read inside the signed app bundle.
+        // Do not overwrite an imported image or restore an explicitly removed portrait.
+        if portrait == nil, !UserDefaults.standard.bool(forKey: Self.bundledOptOutKey),
+           let url = Self.bundledPortrait, let bytes = try? OrbitPortrait.read(url),
+           let model = try? OrbitPortrait(data: bytes),
+           let image = model.image(model.pixels(time: 0, activity: 0, tap: -1)) {
+            portrait = image
+            mesh = model.live ? model : nil
+        }
+        #endif
     }
 
     private func save(_ bytes: Data) throws {
@@ -52,6 +67,14 @@ struct AvatarDescriptor {
         #endif
     }
 
+    #if DOT_ONLY
+    mutating func restoreBundled() throws {
+        guard let url = Self.bundledPortrait else { throw CocoaError(.fileNoSuchFile) }
+        try replace(with: url)
+        UserDefaults.standard.removeObject(forKey: Self.bundledOptOutKey)
+    }
+    #endif
+
     mutating func replace(with url: URL?) throws {
         guard let url else {
             for url in Set([file, legacyFile]) where FileManager.default.fileExists(atPath: url.path) {
@@ -59,6 +82,7 @@ struct AvatarDescriptor {
             }
             #if DOT_ONLY
             mesh = nil
+            UserDefaults.standard.set(true, forKey: Self.bundledOptOutKey)
             #endif
             portrait = nil
             return
@@ -261,6 +285,13 @@ struct TutuProfile: View {
                     .frame(maxWidth: .infinity)
                 }
                 Section {
+                    #if DOT_ONLY
+                    if AvatarDescriptor.bundledPortrait != nil {
+                        Button("使用内置头像") {
+                            do { try avatar.restoreBundled() } catch { failed = true }
+                        }
+                    }
+                    #endif
                     Button(importLabel) { importing = true }
                     if avatar.portrait != nil {
                         Button(clearLabel, role: .destructive) { replace(nil) }

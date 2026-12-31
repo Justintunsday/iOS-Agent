@@ -166,7 +166,15 @@ private struct DotChat: View {
             avatar.load()
             #if targetEnvironment(simulator)
             if CommandLine.arguments.contains("--import-fixture") {
-                do { try avatar.replace(with: URL.documentsDirectory.appendingPathComponent("probe.tutumesh")) }
+                guard avatar.mesh != nil else { fatalError("Bundled portrait did not load") }
+                do {
+                    try avatar.replace(with: nil)
+                    avatar.load()
+                    guard avatar.mesh == nil, avatar.portrait == nil else { fatalError("Portrait opt-out failed") }
+                    try avatar.restoreBundled()
+                    guard avatar.mesh != nil else { fatalError("Bundled portrait restore failed") }
+                    try avatar.replace(with: URL.documentsDirectory.appendingPathComponent("probe.tutumesh"))
+                }
                 catch { fatalError("Invalid synthetic portrait") }
             }
             #endif
@@ -254,7 +262,7 @@ private struct DotSettings: View {
                     Button("同步官方形象") { session.sync(manual: true) }.disabled(!session.connected)
                     Text(session.syncStatus)
                     Text(matchStatus).font(.footnote)
-                    Text("仅同步名称与外观配置。点头像导入本地资源，连接时每 15 分钟至多自动刷新一次。").font(.footnote)
+                    Text("仅同步名称与外观配置。点头像使用内置资源或导入本地文件，连接时每 15 分钟至多自动刷新一次。").font(.footnote)
                 }
                 Button("保存并连接") {
                     let value = DotCredentials(endpoint: address.trimmingCharacters(in: .whitespacesAndNewlines),
