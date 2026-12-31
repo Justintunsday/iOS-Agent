@@ -3,20 +3,28 @@ import json
 import subprocess
 import sys
 import threading
+import time
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
 posted = {}
 attempts = 0
+reads = Counter()
+statuses = Counter()
+retry_times = []
+replays = []
 
 
 class Bridge(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, data, code=200):
+    def reply(self, data, code=200, retry=None):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if retry is not None:
+            self.send_header("Retry-After", str(retry))
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
 
@@ -32,6 +40,11 @@ class Bridge(BaseHTTPRequestHandler):
         rid = body["text"]
         if rid == "/tutu-profile-sync v1":
             rid = "profile"
+        if rid == "uncertain":
+            replays.append(body["idempotency_key"])
+            if len(replays) == 1:
+                return self.reply({}, 503)
+            assert replays == [replays[0]] * 2
         assert rid not in posted
         posted[rid] = body["idempotency_key"]
         self.status(rid)
@@ -52,11 +65,32 @@ class Bridge(BaseHTTPRequestHandler):
         rid = parts.path.split("/")[3]
         assert rid in posted
         if not parts.path.endswith("/responses"):
+            statuses[rid] += 1
+            if rid == "quiet" and statuses[rid] == 2:
+                return self.reply(dict(request_id=rid, channel="default", reply_status="replied",
+                                       delivery_status="accepted", reply="status final"))
             return self.status(rid)
         after = int(parse_qs(parts.query)["after"][0])
+        reads[rid] += 1
+        if rid == "ordered":
+            def event(seq, kind, text, request=rid):
+                return dict(id=str(seq), sequence=seq, kind=kind, text=text, request_id=request,
+                            channel="default", received_at="2026-01-01T00:00:00Z")
+            if reads[rid] == 1:
+                return self.reply({"messages": [event(1, "progress", "first"), event(2, "reply", "foreign", "other")]})
+            assert after == 0
+            return self.reply({"responses": [event(3, "progress", "late"), event(2, "reply", "ordered final"),
+                                             event(1, "progress", "first"), event(2, "reply", "ordered final")]})
+        if rid == "quiet":
+            return self.reply({"messages": []})
+        if rid == "limited":
+            return self.reply({}, 429, 30)
         if rid == "recover":
+            retry_times.append(time.monotonic())
             attempts += 1
             if attempts == 1:
+                return self.reply({}, 429, 3)
+            if attempts == 2:
                 return self.reply({}, 503)
         if rid == "stop":
             return self.reply({"messages": []})
@@ -79,5 +113,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Bridge) as server:
     if len(sys.argv) > 2:
         assert set(posted) == {"normal", "profile"}
     else:
-        assert len(set(posted.values())) == 6 and attempts == 2
+        assert len(set(posted.values())) == 10 and attempts == 3
+        assert retry_times[1]-retry_times[0] >= 2.9 and retry_times[2]-retry_times[1] >= 3.9
+        assert len(replays) == 2 and replays[0] == replays[1]
+        assert reads["ordered"] == 2 and reads["limited"] == 1
+        assert reads["quiet"] == 3 and statuses["quiet"] == 2 and set(statuses) <= {"stop", "quiet"}
+        print("Verified 429/503 delays, replay key, page recovery and idle read counts")
     server.shutdown()
