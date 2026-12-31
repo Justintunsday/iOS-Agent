@@ -105,3 +105,21 @@ python3 Tests/DotOnly/fixture.py "$out/chat" simulator
 "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots" --chat
 test -f "$docs/frozen"
 "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots"
+
+"$out/venv/bin/python" - "$shots" <<'PY'
+from PIL import Image, ImageChops
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+menu, preview = [Image.open(root/name).convert("RGB").resize((402,874)) for name in ("import-menu.png","local-preview.png")]
+# Compare the lower left of the simulator, away from transcript, keyboard and home indicator.
+box = (10,569,225,776)
+delta = ImageChops.difference(menu,preview).crop(box)
+changed = sum(max(p)>45 for p in delta.getdata())
+print("Menu/preview changed pixels", changed)
+assert changed > 200
+for label,im in (("menu",menu),("preview",preview)):
+    ink = sum(max(p)<140 for p in im.crop(box).getdata())
+    print(label,"visible ink",ink)
+    assert ink > 100
+PY
