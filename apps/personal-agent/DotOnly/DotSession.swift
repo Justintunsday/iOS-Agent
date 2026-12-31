@@ -192,9 +192,39 @@ final class DotSession: ObservableObject {
                 case Failure.noChannel: status = "default 频道没有有效订阅"
                 case DotsBridgeClientError.httpError(let code, _, _, _) where code == 401 || code == 403:
                     status = "认证失败，请检查密钥"
+                case is DotReadDelay: status = "服务暂时限流，请稍后重连以继续等待"
                 case Failure.invalid: status = "回复与当前请求不匹配"
                 default: status = "Dot 连接失败，请检查地址并重连"
                 }
+            }
+        }
+    }
+
+    // Only retry correlated reads. Keep the same cursor through transport failures.
+    private func poll<T: Sendable>(_ read: @MainActor () async throws -> T) async throws -> T {
+        let previous = status
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                let value = try await read()
+                try Task.checkCancellation()
+                if attempt > 0 { status = previous }
+                return value
+            } catch {
+                try Task.checkCancellation()
+                guard attempt < 2 else { throw error }
+                let minimum: Int
+                if let hint = error as? DotReadDelay {
+                    guard hint.seconds <= 60 else { throw error }
+                    minimum = hint.seconds
+                } else if let failure = error as? DotsBridgeClientError, failure.isRetryable {
+                    minimum = 0
+                } else { throw error }
+                let delay = max(minimum, 2 << attempt)
+                attempt += 1
+                status = "连接暂时中断，\(delay) 秒后重试…"
+                try await Task.sleep(for: .seconds(delay))
             }
         }
     }
@@ -213,12 +243,20 @@ final class DotSession: ObservableObject {
         guard let id = pendingID else { return }
         status = "等待 Dot 回复…"
         var missingReplies = 0
+        var idle = 0
+        var rounds = 0
         while true {
             try Task.checkCancellation()
-            let events = try await client.listResponseMessages(requestID: id, after: cursor, apiKey: token)
+            let after = cursor
+            let events = try await poll {
+                try await client.listResponseMessages(requestID: id, after: after, apiKey: token)
+            }
             try Task.checkCancellation()
+            // Validate the whole page before committing any cursor or text.
+            guard events.allSatisfy({ $0.requestID == id && $0.channel == "default" }) else {
+                throw Failure.invalid
+            }
             for event in events where event.sequence > cursor {
-                guard event.requestID == id, event.channel == "default" else { throw Failure.invalid }
                 cursor = event.sequence
                 guard event.supersededBy == nil else { continue }
                 switch event.kind {
@@ -228,15 +266,26 @@ final class DotSession: ObservableObject {
                 case .push: continue
                 }
             }
-            let current = try await client.getMessage(requestID: id, apiKey: token)
-            try Task.checkCancellation()
-            guard current.requestID == id, current.channel == nil || current.channel == "default" else { throw Failure.invalid }
-            if terminal(current) { return }
-            if current.parsedReplyStatus == .replied && events.isEmpty {
-                missingReplies += 1
-                if missingReplies > 3 { throw Failure.invalid }
+            // Prefer the response stream. Check status on the first quiet page,
+            // then periodically for status-only terminals or a missing final.
+            rounds += 1
+            idle = cursor == after ? min(idle + 1, 3) : 0
+            if (rounds == 1 && idle > 0) || rounds % 3 == 0 || missingReplies > 0 {
+                let current = try await poll {
+                    try await client.getMessage(requestID: id, apiKey: token)
+                }
+                try Task.checkCancellation()
+                guard current.requestID == id, current.channel == nil || current.channel == "default" else {
+                    throw Failure.invalid
+                }
+                if terminal(current) { return }
+                if current.parsedReplyStatus == .replied {
+                    missingReplies += 1
+                    if missingReplies > 3 { throw Failure.invalid }
+                } else { missingReplies = 0 }
             }
-            try await Task.sleep(for: .seconds(2))
+            let seconds = missingReplies > 0 ? 2 : 2 << max(0, idle - 1)
+            try await Task.sleep(for: .seconds(seconds))
         }
     }
 
