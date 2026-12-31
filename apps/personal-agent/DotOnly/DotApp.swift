@@ -42,6 +42,7 @@ struct DotApp: App {
 }
 
 private struct DotChat: View {
+    @StateObject private var attachments = LocalAttachments()
     @StateObject private var session = DotSession()
     @State private var avatar = AvatarDescriptor()
     @State private var profile = false
@@ -123,11 +124,30 @@ private struct DotChat: View {
         }
     }
 
+    private func toggleImports() {
+        withAnimation(.easeInOut(duration: 0.18)) { attachments.menu.toggle() }
+    }
+
     private var composer: some View {
+        VStack(spacing: 0) {
+            if attachments.blocksSend { LocalPreviewBar(state: attachments) }
+            inputRow
+        }
+        .overlay(alignment: .bottomLeading) {
+            if attachments.menu {
+                ImportMenu(state: attachments).padding(.leading, 12)
+                    .alignmentGuide(.bottom) { $0.height + 74 }
+                    .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
+            }
+        }
+        .modifier(AttachmentControls(state: attachments))
+    }
+
+    private var inputRow: some View {
         HStack(spacing: 2) {
-            Button { profile = true } label: {
-                Image(systemName: "plus").font(.title2).frame(width: 44, height: 44)
-            }.accessibilityLabel("导入头像与形象包")
+            Button(action: toggleImports) {
+                Image(systemName: attachments.menu ? "xmark" : "plus").font(.title2).frame(width: 44, height: 44)
+            }.accessibilityLabel(attachments.menu ? "关闭附件菜单" : "添加附件")
             TextField("发消息", text: $draft, axis: .vertical)
                 .focused($focused).lineLimit(1...5)
             Button { notice = "当前版本不支持语音输入，可使用系统键盘听写" } label: {
@@ -139,12 +159,15 @@ private struct DotChat: View {
                 }.accessibilityLabel("停止本机等待")
             } else {
                 Button {
+                    guard !attachments.blocksSend else { return }
+                    attachments.menu = false
                     session.send(draft)
                     draft = ""
                 } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
                         .foregroundStyle(Design14.blue).frame(width: 44, height: 44)
-                }.disabled(!session.canSend || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.opacity(attachments.blocksSend ? 0.35 : 1)
+                    .disabled(attachments.blocksSend || !session.canSend || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("发送")
             }
         }.buttonStyle(.plain).padding(4).floatingComposerSurface()
@@ -153,13 +176,19 @@ private struct DotChat: View {
 
     var body: some View {
         transcript
+        .overlay {
+            if attachments.menu {
+                Color.clear.contentShape(Rectangle()).onTapGesture { attachments.menu = false }
+                    .accessibilityLabel("关闭附件菜单")
+            }
+        }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .alert(notice, isPresented: Binding(get: { !notice.isEmpty }, set: { if !$0 { notice = "" } })) { Button("好") {} }
         .onChange(of: session.profile) { avatar.name = $0?.name ?? "TUTU" }
         .sheet(isPresented: $settings) {
-            DotSettings(session: session, matchStatus: matchStatus) { draft = "" }
+            DotSettings(session: session, matchStatus: matchStatus) { draft = ""; attachments.clear() }
         }
         .sheet(isPresented: $profile) { TutuProfile(avatar: $avatar, state: session.connected ? .idle : .offline) }
         .task {
@@ -221,6 +250,40 @@ private struct DotChat: View {
                     for _ in 0..<600 {
                         if session.lines.count == 2 && session.profile?.name == "Nova" && focused {
                             try signal("replied")
+                            _ = try await receive("show-menu")
+                            focused = false
+                            toggleImports()
+                            try signal("menu-ready")
+                            _ = try await receive("show-preview")
+                            attachments.menu = false
+                            let path = dir.appendingPathComponent("Fixture.txt")
+                            try Data("Local preview only".utf8).write(to: path)
+                            attachments.select(.success(path))
+                            for _ in 0..<100 where attachments.loading {
+                                try await Task.sleep(for: .milliseconds(100))
+                            }
+                            guard attachments.pending?.excerpt == "Local preview only", attachments.blocksSend else {
+                                fatalError("Preview or send guard missing")
+                            }
+                            try signal("preview-ready")
+                            _ = try await receive("remove-preview")
+                            attachments.clear()
+                            guard !attachments.blocksSend, session.lines.count == 2, draft == "s" else {
+                                fatalError("Removal changed chat")
+                            }
+                            attachments.select(.failure(LocalPreview.Issue.access))
+                            guard !attachments.error.isEmpty else { fatalError("Missing provider error") }
+                            attachments.error = ""
+                            for data in [Data(), Data([0,1]), Data(count: LocalPreview.limit+1)] {
+                                guard (try? LocalPreview.decode(data, name: "bad.txt", imageOnly: false)) == nil else {
+                                    fatalError("Invalid document accepted")
+                                }
+                            }
+                            guard let png = avatar.portrait?.pngData(),
+                                  try LocalPreview.decode(png, name: "test.png", imageOnly: false).thumbnail != nil else {
+                                fatalError("Image preview failed")
+                            }
+                            try signal("removed")
                             return
                         }
                         try await Task.sleep(for: .milliseconds(100))
