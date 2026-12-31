@@ -10,7 +10,7 @@ struct Smoke {
         precondition((try? PortraitPack.unwrap(Data("TUTUPK1\0".utf8))) == nil)
         let url = CommandLine.arguments[1]
         func wait(_ check: () -> Bool) async throws {
-            for _ in 0..<300 {
+            for _ in 0..<600 {
                 if check() { return }
                 try await Task.sleep(for: .milliseconds(40))
             }
@@ -45,10 +45,26 @@ struct Smoke {
         precondition(session.lines.count == 2)
         session.send("recover")
         try await wait { !session.busy }
-        precondition(!session.connected && session.pendingID != nil)
+        precondition(session.connected && session.lines.last?.text == "recovered")
+        session.send("ordered")
+        try await wait { !session.busy }
+        precondition(!session.connected && session.pendingID == "ordered")
         session.reconnect()
         try await wait { !session.busy }
-        precondition(session.lines.last?.text == "recovered")
+        precondition(session.lines.suffix(2).map(\.text) == ["ordered", "ordered final"])
+        session.send("uncertain")
+        try await wait { !session.busy }
+        precondition(!session.connected && session.hasPending && session.pendingID == nil)
+        session.reconnect()
+        try await wait { !session.busy }
+        precondition(session.lines.suffix(2).map(\.text) == ["uncertain", "final"])
+        session.send("quiet")
+        try await wait { !session.busy }
+        precondition(session.lines.last?.text == "status final")
+        session.send("limited")
+        try await wait { session.status.contains("30 秒") }
+        session.stop()
+        precondition(session.canSend)
         session.send("remote")
         try await wait { !session.busy }
         precondition(session.status == "远端已取消")
