@@ -55,7 +55,17 @@ private struct DotChat: View {
     @FocusState private var focused: Bool
     @State private var notice = ""
 
-    private enum Design14 {
+    @State private var headerHeight: CGFloat = 104
+    @State private var inputHeight: CGFloat = 68
+    @State private var readingHistory = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct EdgePosition: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    }
+
+    private enum Design17 {
         static let blue = Color(red: 0, green: 0.66, blue: 0.97)
         static let margin: CGFloat = 20
         static let radius: CGFloat = 24
@@ -71,19 +81,19 @@ private struct DotChat: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 0) {
-            Button { settings = true } label: {
+            Button { focused = false; attachments.menu = false; settings = true } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Capsule().frame(width: 18, height: 2)
-                    Capsule().frame(width: 12, height: 2)
-                }.foregroundStyle(Color.primary).frame(width: Design14.control, height: Design14.control).contentShape(Circle())
+                    Capsule().fill(Color(uiColor: .label)).frame(width: 18, height: 2)
+                    Capsule().fill(Color(uiColor: .label)).frame(width: 12, height: 2)
+                }.foregroundStyle(Color.primary).frame(width: Design17.control, height: Design17.control).contentShape(Circle())
             }.floatingGlassCircle().accessibilityLabel("连接与形象同步")
             Spacer(minLength: 0)
             TutuHeader(avatar: avatar, avatarState: .resolve(connected: session.connected,
                 sending: session.busy, processing: session.pendingID != nil, speaking: false),
-                visible: !settings && !profile && !fixtureStatic) { profile = true }
+                visible: !settings && !profile && !fixtureStatic && !attachments.camera && !attachments.photos && !attachments.files) { focused = false; attachments.menu = false; profile = true }
             Spacer(minLength: 0)
             Button { notice = "当前 Dot 桥接不支持通话" } label: {
-                Image(systemName: "phone").font(.title2).frame(width: Design14.control, height: Design14.control)
+                Image(systemName: "phone").font(.title2).frame(width: Design17.control, height: Design17.control)
             }.floatingGlassCircle().accessibilityLabel("通话不可用")
         }.buttonStyle(.plain).padding(.horizontal, 16).padding(.top, 4)
     }
@@ -93,14 +103,14 @@ private struct DotChat: View {
         return Text(line.user ? AttributedString(line.text) : markdown ?? AttributedString(line.text))
             .textSelection(.enabled).foregroundStyle(line.user ? Color.white : Color.primary)
             .padding(.horizontal, 16).padding(.vertical, 12)
-            .background(line.user ? Design14.blue : Color(uiColor: .secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: Design14.radius))
-            .frame(maxWidth: 540, alignment: line.user ? .trailing : .leading)
+            .background(line.user ? Design17.blue : AgentPalette.agentBubble,
+                        in: RoundedRectangle(cornerRadius: Design17.radius, style: .continuous))
+            .frame(maxWidth: 520, alignment: line.user ? .trailing : .leading)
             .padding(line.user ? .leading : .trailing, 54)
             .frame(maxWidth: .infinity, alignment: line.user ? .trailing : .leading)
     }
 
-    private var transcript: some View {
+    private func transcript(height: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 6) {
@@ -113,32 +123,67 @@ private struct DotChat: View {
                             if session.endpoint.isEmpty { settings = true } else { session.reconnect() }
                         }.buttonStyle(.bordered)
                     }
-                    Color.clear.frame(height: 1).id("end")
-                }.padding(.horizontal, Design14.margin)
+
+                }
+                .padding(.horizontal, Design17.margin)
+                .frame(minHeight: max(0, height - headerHeight - inputHeight - 16), alignment: .bottom)
+                .padding(.top, headerHeight + 6)
+                .padding(.bottom, inputHeight + 10)
+                .background {
+                    GeometryReader { bounds in
+                        Color.clear.preference(key: EdgePosition.self,
+                            value: bounds.frame(in: .named("messages")).maxY)
+                    }
+                }
+                .id("end")
+            }
+            .coordinateSpace(name: "messages")
+            .onPreferenceChange(EdgePosition.self) { edge in
+                Task { @MainActor in readingHistory = edge > height + 64 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: session.lines.count) { _ in proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: focused) { value in
-                if value { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: session.lines.count) { _ in
+                if !readingHistory || session.lines.last?.user == true {
+                    proxy.scrollTo("end", anchor: .bottom)
+                }
+            }
+            .onChange(of: height) { _ in
+                if !readingHistory || focused { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            .onChange(of: inputHeight) { _ in
+                if !readingHistory { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            .overlay(alignment: .bottom) {
+                if readingHistory && !attachments.menu {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                            proxy.scrollTo("end", anchor: .bottom)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.down").frame(width: 44, height: 44)
+                    }.floatingGlassCircle().accessibilityLabel("回到最新消息")
+                        .padding(.bottom, inputHeight + 8)
+                }
             }
         }
     }
 
+    private func measure(_ height: Binding<CGFloat>) -> some View {
+        GeometryReader { bounds in
+            Color.clear.onAppear { height.wrappedValue = bounds.size.height }
+                .onChange(of: bounds.size.height) { height.wrappedValue = $0 }
+        }
+    }
+
     private func toggleImports() {
-        withAnimation(.easeInOut(duration: 0.18)) { attachments.menu.toggle() }
+        if !attachments.menu { focused = false }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { attachments.menu.toggle() }
     }
 
     private var composer: some View {
         VStack(spacing: 0) {
             if attachments.blocksSend { LocalPreviewBar(state: attachments) }
             inputRow
-        }
-        .overlay(alignment: .bottomLeading) {
-            if attachments.menu {
-                ImportMenu(state: attachments).padding(.leading, 12)
-                    .alignmentGuide(.bottom) { $0.height + 74 }
-                    .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
-            }
         }
         .modifier(AttachmentControls(state: attachments))
     }
@@ -149,7 +194,7 @@ private struct DotChat: View {
                 Image(systemName: attachments.menu ? "xmark" : "plus").font(.title2).frame(width: 44, height: 44)
             }.accessibilityLabel(attachments.menu ? "关闭附件菜单" : "添加附件")
             TextField("发消息", text: $draft, axis: .vertical)
-                .focused($focused).lineLimit(1...5)
+                .focused($focused).lineLimit(1...5).accessibilityLabel("消息内容")
             Button { notice = "当前版本不支持语音输入，可使用系统键盘听写" } label: {
                 Image(systemName: "mic").font(.title2).frame(width: 44, height: 44)
             }.accessibilityLabel("语音输入不可用")
@@ -165,7 +210,7 @@ private struct DotChat: View {
                     draft = ""
                 } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
-                        .foregroundStyle(Design14.blue).frame(width: 44, height: 44)
+                        .foregroundStyle(Design17.blue).frame(width: 44, height: 44)
                 }.opacity(attachments.blocksSend ? 0.35 : 1)
                     .disabled(attachments.blocksSend || !session.canSend || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("发送")
@@ -175,15 +220,37 @@ private struct DotChat: View {
     }
 
     var body: some View {
-        transcript
-        .overlay {
-            if attachments.menu {
-                Color.clear.contentShape(Rectangle()).onTapGesture { attachments.menu = false }
-                    .accessibilityLabel("关闭附件菜单")
+        GeometryReader { viewport in
+            ZStack(alignment: .bottomLeading) {
+                transcript(height: viewport.size.height)
+                    .accessibilityHidden(attachments.menu)
+                VStack(spacing: 0) {
+                    header.background { measure($headerHeight) }
+                        .background {
+                            LinearGradient(colors: [Color(uiColor: .systemBackground).opacity(0.88),
+                                Color(uiColor: .systemBackground).opacity(0.45), .clear],
+                                startPoint: .top, endPoint: .bottom)
+                                .ignoresSafeArea(edges: .top).allowsHitTesting(false)
+                        }
+                    Spacer(minLength: 0)
+                }
+                if attachments.menu {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { attachments.menu = false }
+                        .accessibilityLabel("关闭附件菜单")
+                    ImportMenu(state: attachments)
+                        .padding(.leading, 12)
+                        .padding(.bottom, inputHeight + 2)
+                        .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+                }
+                composer.background { measure($inputHeight) }
+                    .background {
+                        LinearGradient(colors: [.clear, Color(uiColor: .systemBackground).opacity(0.83)],
+                            startPoint: .top, endPoint: .bottom)
+                            .ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(false)
+                    }
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { header }
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .onChange(of: focused) { if $0 { attachments.menu = false } }
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .alert(notice, isPresented: Binding(get: { !notice.isEmpty }, set: { if !$0 { notice = "" } })) { Button("好") {} }
         .onChange(of: session.profile) { avatar.name = $0?.name ?? "TUTU" }
@@ -251,11 +318,12 @@ private struct DotChat: View {
                         if session.lines.count == 2 && session.profile?.name == "Nova" && focused {
                             try signal("replied")
                             _ = try await receive("show-menu")
-                            focused = false
+                            draft = "Local draft\nSecond line\nThird line"
                             toggleImports()
                             try signal("menu-ready")
                             _ = try await receive("show-preview")
                             attachments.menu = false
+                            draft = "s"
                             let path = dir.appendingPathComponent("Fixture.txt")
                             try Data("Local preview only".utf8).write(to: path)
                             attachments.select(.success(path))
