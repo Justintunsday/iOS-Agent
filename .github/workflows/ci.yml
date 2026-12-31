@@ -788,9 +788,17 @@ jobs:
           bash scripts/build_dot_only.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: TutuDot-1.6-iOS16-unsigned
-          path: apps/personal-agent/build/dot-only/TutuDot-1.6-iOS16-unsigned.ipa
+          name: TutuDot-1.7-iOS16-unsigned
+          path: apps/personal-agent/build/dot-only/TutuDot-1.7-iOS16-unsigned.ipa
           if-no-files-found: error
+      - name: Retrieve synthetic 1.6 frames for layout comparison when available
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52935150615
+          name: TutuDot-avatar-frames
+          path: apps/personal-agent/build/baseline16
       - name: Measure live and static avatar on the Dot chat home screen
         working-directory: apps/personal-agent
         run: |
