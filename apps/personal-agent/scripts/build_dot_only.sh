@@ -51,3 +51,15 @@ if codesign -d "$app/TutuDot" 2>/dev/null; then exit 1; fi
 (cd "$out" && zip -qr TutuDot-1.6-iOS16-unsigned.ipa Payload)
 unzip -t "$out/TutuDot-1.6-iOS16-unsigned.ipa"
 cp "$out/TutuDot-1.6-iOS16-unsigned.ipa" build/dot-only/
+
+python3 - "$out/TutuDot-1.6-iOS16-unsigned.ipa" <<'PY'
+import hashlib, plistlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    prefix = "Payload/TutuDot.app/"
+    assert sorted(i.filename for i in z.infolist() if not i.is_dir()) == [prefix+"Info.plist", prefix+"TutuDot"]
+    info = plistlib.loads(z.read(prefix+"Info.plist"))
+    assert info["NSCameraUsageDescription"] and info["MinimumOSVersion"] == "16.0"
+    assert info["CFBundleShortVersionString"] == "1.6"
+    assert b"--import-fixture" not in z.read(prefix+"TutuDot")
+print("Generic IPA SHA256", hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())
+PY
