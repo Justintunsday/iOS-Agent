@@ -73,7 +73,7 @@ static int frame(Scratch *sc, const uint8_t *p, size_t left, uint8_t *out,
     V eyes[2];
     memcpy(&layers,p+8,4); memcpy(&rough,p+12,4); memcpy(&reflect,p+16,4);
     memcpy(eyes,p+20,24);
-    if ((layers!=3 && layers!=4) || !(rough>=0 && rough<=1 && reflect>=0 && reflect<=1)) return 0;
+    if ((layers!=3 && layers!=4 && layers!=6) || !(rough>=0 && rough<=1 && reflect>=0 && reflect<=1)) return 0;
     for (int i=0;i<2;i++)
         if (!(fabsf(eyes[i].x)<2 && fabsf(eyes[i].y)<2 && fabsf(eyes[i].z)<2)) return 0;
     if (!(eyes[0].x<0 && eyes[1].x>0)) return 0;
@@ -102,8 +102,8 @@ static int frame(Scratch *sc, const uint8_t *p, size_t left, uint8_t *out,
             memcpy(&v,p+8+12*i,12); memcpy(&normal,p+8+12*(n+i),12);
             float norm=normal.x*normal.x+normal.y*normal.y+normal.z*normal.z;
             if (!(fabsf(v.x)<=2 && fabsf(v.y)<=2 && fabsf(v.z)<=2 && norm>.97f && norm<1.03f)) return 0;
-            if (layer==1 || layer==2) {
-                V a=eyes[layer-1];
+            if (layer==1 || layer==2 || layer>=4) {
+                V a=eyes[layer>=4 ? layer-4 : layer-1];
                 v.y=a.y+(v.y-a.y)*(1-.91f*blink)+(activity==2 ? .052f:0);
                 v.x+=.047f*gaze;
                 v.z+=a.z;
@@ -149,6 +149,8 @@ static int frame(Scratch *sc, const uint8_t *p, size_t left, uint8_t *out,
                     paint(rgb,l,l,l+.018f);
                 } else if (layer==3) {
                     paint(rgb,l*1.08f,l*.58f,l*.76f);
+                } else if (layer>=4) {
+                    paint(rgb,1,1,1);
                 } else {
                     paint(rgb,.09f*l,.08f*l,.13f*l);
                 }

@@ -30,6 +30,8 @@ class Bridge(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["channel"] == "default" and body["idempotency_key"]
         rid = body["text"]
+        if rid == "/tutu-profile-sync v1":
+            rid = "profile"
         assert rid not in posted
         posted[rid] = body["idempotency_key"]
         self.status(rid)
@@ -60,6 +62,12 @@ class Bridge(BaseHTTPRequestHandler):
             return self.reply({"messages": []})
         kind = "cancel" if rid == "remote" else "progress" if rid == "normal" and not after else "reply"
         text = "recovered" if rid == "recover" else "progress" if kind == "progress" else "final"
+        if rid == "profile":
+            text = json.dumps(dict(schema="tutu.profile.v1", name="Nova", color="white",
+                    appearance=dict(shape="diamond", eyes="dots", eyewear=None, accessories=[],
+                                    accessory_colors={}, texture=None)))
+        if rid == "normal" and after and len(sys.argv) > 2:
+            text = "**Fixture reply** Local messages and profile requests use separate queues."
         self.reply({"responses" if not after else "messages": [
             dict(id=str(after+1), sequence=after+1, kind=kind, request_id=rid,
                  channel="default", text=text, received_at="2026-01-01T00:00:00Z")]})
@@ -67,6 +75,9 @@ class Bridge(BaseHTTPRequestHandler):
 
 with ThreadingHTTPServer(("127.0.0.1", 0), Bridge) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}"], check=True, timeout=60)
-    assert len(set(posted.values())) == 5 and attempts == 2
+    subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}"], check=True, timeout=180)
+    if len(sys.argv) > 2:
+        assert set(posted) == {"normal", "profile"}
+    else:
+        assert len(set(posted.values())) == 6 and attempts == 2
     server.shutdown()

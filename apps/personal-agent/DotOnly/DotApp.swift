@@ -50,65 +50,115 @@ private struct DotChat: View {
     @State private var locked = false
     @Environment(\.scenePhase) private var phase
 
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack(alignment: .top, spacing: 4) {
-                Button { settings = true } label: {
-                    Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
-                }.floatingGlassCircle().accessibilityLabel("Dot 连接设置")
-                Spacer(minLength: 0)
-                TutuHeader(avatar: avatar, avatarState: .resolve(connected: session.connected,
-                    sending: session.busy, processing: session.pendingID != nil, speaking: false),
-                    visible: !settings && !profile) { profile = true }
-                Spacer(minLength: 0)
-                Button {
-                    if session.endpoint.isEmpty { settings = true } else { session.reconnect() }
-                } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                }.floatingGlassCircle().disabled(session.busy).accessibilityLabel("重新连接 Dot")
-            }.buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(session.lines) { line in
-                            Text(line.text).textSelection(.enabled)
-                                .foregroundStyle(line.user ? Color.white : Color.primary)
-                                .padding(13)
-                                .background(line.user ? AgentPalette.userBubble : AgentPalette.agentBubble,
-                                            in: RoundedRectangle(cornerRadius: 20))
-                                .padding(line.user ? .leading : .trailing, 44)
-                                .frame(maxWidth: .infinity, alignment: line.user ? .trailing : .leading)
-                        }
-                        Text(session.status).font(.footnote).foregroundStyle(.secondary)
-                            .textSelection(.enabled).id("status")
-                        if !session.connected && !session.busy {
-                            Button("配置 Dot") { settings = true }.buttonStyle(.bordered)
-                        }
+    @FocusState private var focused: Bool
+    @State private var notice = ""
+
+    private enum Design14 {
+        static let blue = Color(red: 0, green: 0.66, blue: 0.97)
+        static let margin: CGFloat = 20
+        static let radius: CGFloat = 24
+        static let control: CGFloat = 46
+    }
+
+    private var matchStatus: String {
+        guard let pack = avatar.mesh?.pack else { return "本地头像未关联资源版本，可导入新版形象包" }
+        let detail = "SDK \(pack.sdk) · \(pack.revision.prefix(8))"
+        guard let profile = session.profile else { return "本地资源 \(detail) · 待核对" }
+        return pack.matches(profile) ? "本地形象匹配 · \(detail)" : "配置不匹配，暂用本地头像，请导入对应资源包"
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Button { settings = true } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Capsule().frame(width: 18, height: 2)
+                    Capsule().frame(width: 12, height: 2)
+                }.frame(width: Design14.control, height: Design14.control).contentShape(Circle())
+            }.floatingGlassCircle().accessibilityLabel("连接与形象同步")
+            Spacer(minLength: 0)
+            TutuHeader(avatar: avatar, avatarState: .resolve(connected: session.connected,
+                sending: session.busy, processing: session.pendingID != nil, speaking: false),
+                visible: !settings && !profile) { profile = true }
+            Spacer(minLength: 0)
+            Button { notice = "当前 Dot 桥接不支持通话" } label: {
+                Image(systemName: "phone").font(.title2).frame(width: Design14.control, height: Design14.control)
+            }.floatingGlassCircle().accessibilityLabel("通话不可用")
+        }.buttonStyle(.plain).padding(.horizontal, 16).padding(.top, 4)
+    }
+
+    private func message(_ line: DotLine) -> some View {
+        let markdown = try? AttributedString(markdown: line.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        return Text(line.user ? AttributedString(line.text) : markdown ?? AttributedString(line.text))
+            .textSelection(.enabled).foregroundStyle(line.user ? Color.white : Color.primary)
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .background(line.user ? Design14.blue : Color(uiColor: .secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: Design14.radius))
+            .frame(maxWidth: 540, alignment: line.user ? .trailing : .leading)
+            .padding(line.user ? .leading : .trailing, 54)
+            .frame(maxWidth: .infinity, alignment: line.user ? .trailing : .leading)
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    ForEach(session.lines) { line in message(line) }
+                    if !session.connected || session.busy || session.status != "已回复" {
+                        Text(session.status).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                     }
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: session.lines.count) { _ in proxy.scrollTo("status", anchor: .bottom) }
+                    if !session.connected && !session.busy {
+                        Button(session.endpoint.isEmpty ? "配置 Dot" : "重新连接") {
+                            if session.endpoint.isEmpty { settings = true } else { session.reconnect() }
+                        }.buttonStyle(.bordered)
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }.padding(.horizontal, Design14.margin)
             }
-            HStack {
-                TextField("发给 Dot", text: $draft, axis: .vertical)
-                    .lineLimit(1...5).padding(12).floatingGlassCapsule(interactive: false)
-                if session.busy || session.hasPending {
-                    Button("停止等待") { session.stop() }
-                } else {
-                    Button {
-                        session.send(draft)
-                        draft = ""
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.largeTitle).frame(width: 44, height: 44)
-                    }.disabled(!session.canSend || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityLabel("发送")
-                }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: session.lines.count) { _ in proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: focused) { value in
+                if value { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 6)
-        .background(AgentPalette.canvas.ignoresSafeArea())
+    }
+
+    private var composer: some View {
+        HStack(spacing: 2) {
+            Button { profile = true } label: {
+                Image(systemName: "plus").font(.title2).frame(width: 44, height: 44)
+            }.accessibilityLabel("导入头像与形象包")
+            TextField("发消息", text: $draft, axis: .vertical)
+                .focused($focused).lineLimit(1...5)
+            Button { notice = "当前版本不支持语音输入，可使用系统键盘听写" } label: {
+                Image(systemName: "mic").font(.title2).frame(width: 44, height: 44)
+            }.accessibilityLabel("语音输入不可用")
+            if session.busy || session.hasPending {
+                Button { session.stop() } label: {
+                    Image(systemName: "stop.circle.fill").font(.largeTitle).frame(width: 44, height: 44)
+                }.accessibilityLabel("停止本机等待")
+            } else {
+                Button {
+                    session.send(draft)
+                    draft = ""
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
+                        .foregroundStyle(Design14.blue).frame(width: 44, height: 44)
+                }.disabled(!session.canSend || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("发送")
+            }
+        }.buttonStyle(.plain).padding(4).floatingComposerSurface()
+            .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    var body: some View {
+        transcript
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .alert(notice, isPresented: Binding(get: { !notice.isEmpty }, set: { if !$0 { notice = "" } })) { Button("好") {} }
+        .onChange(of: session.profile) { avatar.name = $0?.name ?? "TUTU" }
         .sheet(isPresented: $settings) {
-            DotSettings(session: session) { draft = "" }
+            DotSettings(session: session, matchStatus: matchStatus) { draft = "" }
         }
         .sheet(isPresented: $profile) { TutuProfile(avatar: $avatar, state: session.connected ? .idle : .offline) }
         .task {
@@ -127,6 +177,19 @@ private struct DotChat: View {
                 #else
                 let saved = try Account.read()
                 #endif
+                #if DOT_FIXTURE
+                if let i = CommandLine.arguments.firstIndex(of: "--loopback") {
+                    session.configure(DotCredentials(endpoint: CommandLine.arguments[i+1], token: "fixture"))
+                    for _ in 0..<200 {
+                        if session.canSend { break }
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    session.send("normal")
+                    draft = "s"
+                    focused = true
+                    return
+                }
+                #endif
                 session.configure(saved)
             } catch { locked = true }
         }
@@ -139,6 +202,7 @@ private struct DotChat: View {
 
 private struct DotSettings: View {
     @ObservedObject var session: DotSession
+    let matchStatus: String
     let clearDraft: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
@@ -155,6 +219,12 @@ private struct DotSettings: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 } header: { Text("Dot 桥接地址与密钥") } footer: {
                     Text("仅使用已授权的 default 频道。地址和密钥保存在本机钥匙串。更改连接会清空当前聊天。")
+                }
+                Section("官方形象") {
+                    Button("同步官方形象") { session.sync(manual: true) }.disabled(!session.connected)
+                    Text(session.syncStatus)
+                    Text(matchStatus).font(.footnote)
+                    Text("仅同步名称与外观配置。点头像导入本地资源，连接时每 15 分钟至多自动刷新一次。").font(.footnote)
                 }
                 Button("保存并连接") {
                     let value = DotCredentials(endpoint: address.trimmingCharacters(in: .whitespacesAndNewlines),

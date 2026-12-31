@@ -5,7 +5,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 shots="$PWD/build/dot-render"
 mkdir -p "$shots"
-unzip -q build/dot-only/TutuDot-1.3-iOS16-unsigned.ipa -d "$out"
+unzip -q build/dot-only/TutuDot-1.4-iOS16-unsigned.ipa -d "$out"
 app="$out/Payload/TutuDot.app"
 plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 export SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -14,8 +14,8 @@ xcrun swiftc "${flags[@]}" -module-name PersonalAgentContracts -emit-module \
   -emit-module-path "$out/PersonalAgentContracts.swiftmodule" -emit-object Contracts/Tools/DotContracts.swift -o "$out/contracts.o"
 xcrun clang -isysroot "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -std=c11 -O2 -c OrbitImport/Portrait.c -o "$out/portrait.o"
 xcrun clang -isysroot "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -std=c11 -O2 -c OrbitImport/Live.c -o "$out/live.o"
-xcrun swiftc "${flags[@]}" -D DOT_ONLY -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" "$out/live.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
-  Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,DotApp}.swift \
+xcrun swiftc "${flags[@]}" -D DOT_ONLY -D DOT_FIXTURE -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" "$out/live.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
+  Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,ProfileSync,DotApp}.swift \
   App/Chat/{AvatarState,PlatformAppearance,TutuAvatar,TutuHeader}.swift -o "$app/TutuDot"
 codesign --force --sign - "$app"
 unset SDKROOT
@@ -58,3 +58,19 @@ for n in 1 2; do
   sleep 0.7
 done
 "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots"
+
+export device shots
+cat > "$out/chat" <<'SH'
+#!/bin/bash
+set -eu
+xcrun simctl terminate "$device" com.personalagent.tutudot
+xcrun simctl launch "$device" com.personalagent.tutudot --empty-account --loopback "$1"
+sleep 14
+xcrun simctl io "$device" screenshot "$shots/chat.png"
+xcrun simctl ui "$device" appearance dark
+sleep 3
+xcrun simctl io "$device" screenshot "$shots/dark.png"
+SH
+chmod +x "$out/chat"
+python3 Tests/DotOnly/fixture.py "$out/chat" simulator
+"$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots" --chat

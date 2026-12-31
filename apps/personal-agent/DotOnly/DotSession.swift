@@ -32,6 +32,67 @@ final class DotSession: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var status = "请配置 Dot 连接"
     @Published private(set) var pendingID: String?
+    @Published private(set) var profile: DotProfile?
+    @Published private(set) var syncStatus = "尚未同步"
+    private var syncTask: Task<Void, Never>?
+    private let profileLane: Bool
+    private let cache = UserDefaults.standard
+
+    init(profileLane: Bool = false) { self.profileLane = profileLane }
+
+    func clearProfile() {
+        syncTask?.cancel()
+        syncTask = nil
+        profile = nil
+        syncStatus = "尚未同步"
+        for key in ["portraitJSON","portraitDate","portraitRetry"] { cache.removeObject(forKey: key) }
+    }
+
+    func sync(manual: Bool = false) {
+        guard !profileLane, connected, let credentials, syncTask == nil else { return }
+        let now = Date().timeIntervalSince1970
+        let age = now - cache.double(forKey: "portraitDate")
+        if age < 0 || age >= 86400 { profile = nil }
+        if !manual && profile != nil && age >= 0 && age < 900 { return }
+        let delay = cache.double(forKey: "portraitRetry") - now
+        if delay > 0 && delay <= 180 {
+            if manual { syncStatus = "请在约 \(Int(delay)+1) 秒后重试" }
+            return
+        }
+        syncStatus = "同步中…"
+        cache.set(now + 180, forKey: "portraitRetry")
+        syncTask = Task {
+            // A separate session owns its own HTTP client, cursor and cancellation.
+            let lane = DotSession(profileLane: true)
+            defer { lane.stop() }
+            lane.configure(credentials)
+            var submitted = false
+            for _ in 0..<300 {
+                if Task.isCancelled { return }
+                if !lane.busy {
+                    if submitted || !lane.canSend { break }
+                    lane.send("/tutu-profile-sync v1")
+                    submitted = true
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            guard !Task.isCancelled else { return }
+            syncTask = nil
+            let time = Date().timeIntervalSince1970
+            guard let last = lane.lines.last, !last.user, last.text.utf8.count <= 4096,
+                  let value = DotProfile.parse(Data(last.text.utf8)) else {
+                syncStatus = "同步失败，保留本地形象"
+                cache.set(time + 180, forKey: "portraitRetry")
+                return
+            }
+            cache.set(Data(last.text.utf8), forKey: "portraitJSON")
+            cache.set(time, forKey: "portraitDate")
+            cache.set(time + 30, forKey: "portraitRetry")
+            profile = value
+            syncStatus = "配置已同步"
+        }
+    }
+
     private var credentials: DotCredentials?
     private var worker: Task<Void, Never>?
     private var cursor = 0
@@ -43,6 +104,14 @@ final class DotSession: ObservableObject {
 
     func configure(_ value: DotCredentials?) {
         if value != credentials {
+            if !profileLane {
+                if credentials != nil { clearProfile() }
+                let age = Date().timeIntervalSince1970 - cache.double(forKey: "portraitDate")
+                if age >= 0, age < 86400, let data = cache.data(forKey: "portraitJSON") {
+                    profile = DotProfile.parse(data)
+                    if profile != nil { syncStatus = "上次同步的配置" }
+                }
+            }
             stop()
             lines.removeAll()
             credentials = value
@@ -70,6 +139,7 @@ final class DotSession: ObservableObject {
             guard subscriptions.contains(where: Self.activeDefault) else { throw Failure.noChannel }
             self.connected = true
             self.status = "Dot 已连接"
+            self.sync()
             try await self.resume(client, credentials.token)
         }
     }
@@ -85,6 +155,7 @@ final class DotSession: ObservableObject {
     func send(_ draft: String) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend, !text.isEmpty, let client, let credentials else { return }
+        if !profileLane && text == "/tutu-profile-sync v1" { sync(manual: true); return }
         lines.append(DotLine(text: text, user: true))
         submission = (text, UUID().uuidString)
         cursor = 0

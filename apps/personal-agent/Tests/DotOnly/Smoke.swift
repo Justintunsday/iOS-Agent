@@ -4,6 +4,9 @@ import Foundation
 struct Smoke {
     @MainActor static func main() async throws {
         let session = DotSession()
+        session.clearProfile()
+        precondition(DotProfile.parse(Data(#"{"schema":"tutu.profile.v1","error":"profile_unavailable"}"#.utf8)) == nil)
+        precondition((try? PortraitPack.unwrap(Data("TUTUPK1\0".utf8))) == nil)
         let url = CommandLine.arguments[1]
         func wait(_ check: () -> Bool) async throws {
             for _ in 0..<300 {
@@ -21,6 +24,9 @@ struct Smoke {
         try await wait { session.status == "progress" }
         try await wait { !session.busy }
         precondition(session.lines.map(\.text) == ["normal", "final"])
+        try await wait { session.profile?.name == "Nova" }
+        session.sync()
+        precondition(session.lines.count == 2)
         session.send("recover")
         try await wait { !session.busy }
         precondition(!session.connected && session.pendingID != nil)

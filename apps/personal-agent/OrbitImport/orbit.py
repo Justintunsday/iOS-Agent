@@ -198,7 +198,15 @@ def anchors(data, eye_counts=None):
                 side, kind, vertices, *values = struct.unpack('<BBI4f', parts.take(22))
                 check(side < 2 and all(math.isfinite(v) for v in values))
                 signature.append((side,kind,vertices))
-            if signature == [(0,5,eye_counts[0]), (1,5,eye_counts[1])] and parts.take(4) == bytes([1,1,0,0]):
+            expected = [(0,5,eye_counts[0]), (1,5,eye_counts[1])]
+            if len(eye_counts)==4:
+                expected = [(i//2, (5,3)[i%2], count) for i,count in enumerate(eye_counts)]
+            if len(eye_counts)==4 and signature == expected:
+                # All matching records must agree exactly. The suffix is opaque.
+                if pair not in candidates:
+                    candidates.append(pair)
+                continue
+            if signature == expected and parts.take(4) == bytes([1,1,0,0]):
                 parts.done()
                 candidates.append(pair)
     r.done()
@@ -241,7 +249,7 @@ def picker(data):
     return layout
 
 
-def convert(root, pink_bow, legacy=False):
+def convert(root, pink_bow, legacy=False, double=False):
     source = root/'OrbitResources'
     desc = json.loads(read(source/'descriptor.json', 128000))
     refs = read(source/'reference-characters.json', 256000)
@@ -252,6 +260,9 @@ def convert(root, pink_bow, legacy=False):
     material = appearance['model']['materials']['body']
     check(material['surface'] == 'fur' and 0 <= material['roughness'] <= 1)
     eye_counts = [len(mesh(files[f'meshes/balanced/eyes-oval-0-{i}.orbitmesh'])[0]) for i in range(2)]
+    if double:
+        check(pink_bow and not legacy)
+        eye_counts = [len(mesh(files[f"meshes/balanced/eyes-double_highlights-{i}-0.orbitmesh"])[0]) for i in range(4)]
     pair = anchors(files['fitted/balanced/blossie.orbitfaces'], None if legacy else eye_counts)
     layers = []
 
@@ -262,16 +273,21 @@ def convert(root, pink_bow, legacy=False):
         layers.append(dict(role=role, points=points, indices=indices, normals=normals, repaired=repaired))
 
     add('blossie', 'body', 0, 0, 1)
+    highlights = []
     for i, (x,y,_) in enumerate(pair):
-        name = 'eyes-oval-0-'+str(i)
+        name = f'eyes-double_highlights-{2*i}-0' if double else 'eyes-oval-0-'+str(i)
         vertices, _ = mesh(files['meshes/balanced/'+name+'.orbitmesh'])
         xs = [a[0] for a in vertices]
         add(name, 'eye', 0, y, x/((max(xs)+min(xs))/2))
+        if double:
+            highlights.append((f'eyes-double_highlights-{2*i+1}-0', 'highlight', 0, y, x/((max(xs)+min(xs))/2)))
     if pink_bow:
         (x,y,w),(u,v,s) = picker(read(root/'OrbitThumbnails/resources.orbitpack', 2 << 20))
         add('authored-accessories-bow-0-0', 'bow', 2*(u-x)/w, 2*(y-v)/w, s/w)
+    for part in highlights:
+        add(*part)
     check(0 <= material['reflectance'] <= 1)
-    return dict(version=2, roughness=material['roughness'], reflectance=material['reflectance'],
+    return dict(revision=desc["revision"], version=2, roughness=material['roughness'], reflectance=material['reflectance'],
                 anchors=pair, layers=layers)
 
 
@@ -301,9 +317,19 @@ if __name__ == '__main__':
     cli.add_argument('output', type=Path)
     cli.add_argument('--pink-bow', action='store_true', help='explicit local styling, not a profile lookup')
     cli.add_argument('--legacy', action='store_true', help='static 1.2 interchange')
+    cli.add_argument('--double-highlights', action='store_true')
     args = cli.parse_args()
-    result = convert(args.bundle, args.pink_bow, args.legacy)
+    result = convert(args.bundle, args.pink_bow, args.legacy, args.double_highlights)
     if args.legacy:
         result['version'] = 1
     with args.output.open('xb') as f:
-        f.write(encode(result))
+        payload = encode(result)
+        if args.double_highlights:
+            import hashlib
+            manifest = dict(schema='tutu.pack.v1', sdk='0.24.0', compatibility=3,
+                            revision=result['revision'], length=len(payload), sha256=hashlib.sha256(payload).hexdigest(),
+                            color='white', appearance=dict(shape='blossie', eyes='double_highlights', eyewear='none',
+                            accessories=['bow'], accessory_colors={'bow':'pink'}, texture='classic_fur'))
+            header = json.dumps(manifest, separators=(',',':')).encode()
+            f.write(struct.pack('<8sI', b'TUTUPK1\0', len(header))+header)
+        f.write(payload)
