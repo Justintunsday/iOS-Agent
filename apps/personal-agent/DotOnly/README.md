@@ -59,3 +59,24 @@ receipt, upload or account navigation capability is implied.
 The simulator compares synthetic chat frames with the 1.6 artifact if still
 available and measures the three leading icon clusters independently. The
 reference app, personal mesh and user screenshots are never part of CI.
+
+### Explicit pending reply recovery
+
+After an acknowledgement, Dot-only saves at most one request ID, creation
+timestamp and connection authentication tag in protected Application Support,
+excluded from backups. The tag binds the ID and timestamp to the exact endpoint,
+current credential and default channel. The receipt never stores an API key,
+message, attachment, cursor or replayable submission. Profile sync is excluded.
+
+On launch, tap 恢复等待（不重发） to validate the channel and replay responses
+from sequence zero, or 清除本机回执 to discard without cancelling the server.
+Recovery does not submit a chat or refresh the profile. A transient failure
+keeps the pending ID for reconnect. Completion, cancellation, account changes
+and logout clear it. A receipt older than 24 hours, malformed or mismatched
+is discarded on access. There is no recovery before an acknowledgement,
+after deletion, or after a terminal response has been handled.
+
+Run bash scripts/build_dot_only.sh with Xcode 26. Tests/DotOnly/fixture.py
+launches separate processes for acknowledged progress, manual recovery after
+a failed read, and discard/cancellation/expiry/scope isolation. It asserts one
+submission and a zero cursor across launches. No service credentials needed.

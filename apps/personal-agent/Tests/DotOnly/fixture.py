@@ -1,5 +1,7 @@
 """Only local HTTP. Exercise the same session and adapter used by DotChat."""
 import json
+import tempfile
+from pathlib import Path
 import subprocess
 import sys
 import threading
@@ -9,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
 posted = {}
+restore_posts = []
 attempts = 0
 reads = Counter()
 statuses = Counter()
@@ -40,6 +43,9 @@ class Bridge(BaseHTTPRequestHandler):
         rid = body["text"]
         if rid == "/tutu-profile-sync v1":
             rid = "profile"
+        if rid == "only in memory":
+            restore_posts.append(rid)
+            rid = "receipt-1"
         if rid == "uncertain":
             replays.append(body["idempotency_key"])
             if len(replays) == 1:
@@ -72,6 +78,14 @@ class Bridge(BaseHTTPRequestHandler):
             return self.status(rid)
         after = int(parse_qs(parts.query)["after"][0])
         reads[rid] += 1
+        if rid == "receipt-1":
+            assert after == 0
+            if reads[rid] == 2:
+                return self.reply({}, 401)
+            first = dict(id="p", sequence=8, kind="progress", text="before restart",
+                         request_id=rid, channel="default", received_at="2026-01-01T00:00:00Z")
+            final = dict(first, id="f", sequence=9, kind="reply", text="after restart")
+            return self.reply({"messages": [first] if reads[rid] == 1 else [final, first, final]})
         if rid == "ordered":
             def event(seq, kind, text, request=rid):
                 return dict(id=str(seq), sequence=seq, kind=kind, text=text, request_id=request,
@@ -119,4 +133,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Bridge) as server:
         assert reads["ordered"] == 2 and reads["limited"] == 1
         assert reads["quiet"] == 3 and statuses["quiet"] == 2 and set(statuses) <= {"stop", "quiet"}
         print("Verified 429/503 delays, replay key, page recovery and idle read counts")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"receipt.json"
+            for phase in ("seed", "recover", "clear"):
+                subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}", phase, str(path)],
+                               check=True, timeout=60)
+                if phase == "seed":
+                    record = json.loads(path.read_bytes())
+                    assert set(record) == {"binding", "created", "id"} and record["id"] == "receipt-1"
+                else:
+                    assert not path.exists()
+        assert restore_posts == ["only in memory"] and reads["receipt-1"] == 3
+        print("Process restart: one POST, explicit replay from zero, retry, clear and isolation passed")
     server.shutdown()

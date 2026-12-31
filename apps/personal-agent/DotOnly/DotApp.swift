@@ -118,7 +118,13 @@ private struct DotChat: View {
                     if !session.connected || session.busy || session.status != "已回复" {
                         Text(session.status).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                     }
-                    if !session.connected && !session.busy {
+                    if let warning = session.recoveryWarning {
+                        Text(warning).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if session.recoveryAvailable {
+                        Button("恢复等待（不重发）") { session.restore() }.buttonStyle(.borderedProminent)
+                        Button("清除本机回执", role: .destructive) { session.discardRecovery() }
+                    } else if !session.connected && !session.busy {
                         Button(session.endpoint.isEmpty ? "配置 Dot" : "重新连接") {
                             if session.endpoint.isEmpty { settings = true } else { session.reconnect() }
                         }.buttonStyle(.bordered)
