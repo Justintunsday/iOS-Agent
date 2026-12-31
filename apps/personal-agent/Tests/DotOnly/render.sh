@@ -5,7 +5,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 shots="$PWD/build/dot-render"
 mkdir -p "$shots"
-unzip -q build/dot-only/TutuDot-1.4-iOS16-unsigned.ipa -d "$out"
+unzip -q build/dot-only/TutuDot-1.5-iOS16-unsigned.ipa -d "$out"
 app="$out/Payload/TutuDot.app"
 plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 export SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -17,6 +17,7 @@ xcrun clang -isysroot "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -
 xcrun swiftc "${flags[@]}" -D DOT_ONLY -D DOT_FIXTURE -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" "$out/live.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
   Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,ProfileSync,DotApp}.swift \
   App/Chat/{AvatarState,PlatformAppearance,TutuAvatar,TutuHeader}.swift -o "$app/TutuDot"
+python3 OrbitImport/test_orbit.py --fixture "$app/TutuLocalPortrait.tutumesh"
 codesign --force --sign - "$app"
 unset SDKROOT
 xcrun simctl list devices available -j > "$out/devices.json"
