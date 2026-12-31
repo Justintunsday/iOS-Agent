@@ -50,6 +50,7 @@ private struct DotChat: View {
     @State private var locked = false
     @Environment(\.scenePhase) private var phase
 
+    @State private var fixtureStatic = false
     @FocusState private var focused: Bool
     @State private var notice = ""
 
@@ -73,12 +74,12 @@ private struct DotChat: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Capsule().frame(width: 18, height: 2)
                     Capsule().frame(width: 12, height: 2)
-                }.frame(width: Design14.control, height: Design14.control).contentShape(Circle())
+                }.foregroundStyle(Color.primary).frame(width: Design14.control, height: Design14.control).contentShape(Circle())
             }.floatingGlassCircle().accessibilityLabel("连接与形象同步")
             Spacer(minLength: 0)
             TutuHeader(avatar: avatar, avatarState: .resolve(connected: session.connected,
                 sending: session.busy, processing: session.pendingID != nil, speaking: false),
-                visible: !settings && !profile) { profile = true }
+                visible: !settings && !profile && !fixtureStatic) { profile = true }
             Spacer(minLength: 0)
             Button { notice = "当前 Dot 桥接不支持通话" } label: {
                 Image(systemName: "phone").font(.title2).frame(width: Design14.control, height: Design14.control)
@@ -178,16 +179,45 @@ private struct DotChat: View {
                 let saved = try Account.read()
                 #endif
                 #if DOT_FIXTURE
-                if let i = CommandLine.arguments.firstIndex(of: "--loopback") {
-                    session.configure(DotCredentials(endpoint: CommandLine.arguments[i+1], token: "fixture"))
-                    for _ in 0..<200 {
+                if CommandLine.arguments.contains("--import-fixture") {
+                    let dir = URL.documentsDirectory
+                    func signal(_ name: String) throws {
+                        try Data([1]).write(to: dir.appendingPathComponent(name), options: .atomic)
+                    }
+                    func receive(_ name: String) async throws -> String {
+                        for _ in 0..<1200 {
+                            if let data = try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8) {
+                                return data.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                            try await Task.sleep(for: .milliseconds(250))
+                        }
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    _ = try await receive("freeze")
+                    fixtureStatic = true
+                    avatar = AvatarDescriptor()
+                    avatar.load()
+                    guard avatar.mesh != nil else { fatalError("Portrait reload failed") }
+                    try signal("frozen")
+                    let endpoint = try await receive("endpoint")
+                    fixtureStatic = false
+                    session.clearProfile()
+                    session.configure(DotCredentials(endpoint: endpoint, token: "fixture"))
+                    for _ in 0..<300 {
                         if session.canSend { break }
                         try await Task.sleep(for: .milliseconds(100))
                     }
                     session.send("normal")
                     draft = "s"
                     focused = true
-                    return
+                    for _ in 0..<600 {
+                        if session.lines.count == 2 && session.profile?.name == "Nova" && focused {
+                            try signal("replied")
+                            return
+                        }
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    throw CocoaError(.fileReadUnknown)
                 }
                 #endif
                 session.configure(saved)

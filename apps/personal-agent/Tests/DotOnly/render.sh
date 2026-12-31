@@ -30,17 +30,19 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl ui "$device" appearance light
 container=$(xcrun simctl get_app_container "$device" com.personalagent.tutudot data)
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
 python3 OrbitImport/test_orbit.py --fixture "$container/Documents/probe.tutumesh"
 python3 -m venv "$out/venv"
 "$out/venv/bin/pip" install -q "Pillow<14"
 wait_for_home() {
-  for attempt in {1..15}; do
+  for attempt in {1..30}; do
     sleep 3
     xcrun simctl io "$device" screenshot "$out/probe.png"
     if "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$out" --probe; then
       return
     fi
   done
+  cp "$out/probe.png" "$shots/failed.png"
   echo "Home screen never rendered"
   return 1
 }
@@ -50,27 +52,37 @@ for n in 1 2 3 4 5; do
   xcrun simctl io "$device" screenshot "$shots/live$n.png"
   sleep 0.35
 done
-xcrun simctl terminate "$device" com.personalagent.tutudot
-xcrun simctl launch "$device" com.personalagent.tutudot --empty-account --static-avatar
-wait_for_home
+export docs="$container/Documents"
+touch "$docs/freeze"
+for n in {1..60}; do
+  if [ -f "$docs/frozen" ]; then break; fi
+  sleep 1
+done
+sleep 3
 for n in 1 2; do
   xcrun simctl io "$device" screenshot "$shots/static$n.png"
   sleep 0.7
 done
-"$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots"
 
 export device shots
 cat > "$out/chat" <<'SH'
 #!/bin/bash
 set -eu
-xcrun simctl terminate "$device" com.personalagent.tutudot
-xcrun simctl launch "$device" com.personalagent.tutudot --empty-account --loopback "$1"
-sleep 14
+echo "$1" > "$docs/tmp-endpoint"
+mv "$docs/tmp-endpoint" "$docs/endpoint"
+for n in {1..110}; do
+  if [ -f "$docs/replied" ]; then break; fi
+  sleep 1
+done
+sleep 5
 xcrun simctl io "$device" screenshot "$shots/chat.png"
 xcrun simctl ui "$device" appearance dark
-sleep 3
+sleep 6
 xcrun simctl io "$device" screenshot "$shots/dark.png"
+test -f "$docs/replied"
 SH
 chmod +x "$out/chat"
 python3 Tests/DotOnly/fixture.py "$out/chat" simulator
 "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots" --chat
+test -f "$docs/frozen"
+"$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots"

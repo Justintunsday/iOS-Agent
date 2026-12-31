@@ -75,7 +75,7 @@ class Bridge(BaseHTTPRequestHandler):
 
 with ThreadingHTTPServer(("127.0.0.1", 0), Bridge) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}"], check=True, timeout=180)
+    subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}"], check=True, timeout=300)
     if len(sys.argv) > 2:
         assert set(posted) == {"normal", "profile"}
     else:
