@@ -116,7 +116,12 @@ struct FloatingSurfaceModifier<S: InsettableShape>: ViewModifier {
         switch style {
         case .whiteElevated:
             content
+                #if DOT_ONLY
+                .background(.regularMaterial, in: shape)
+                .background(AgentPalette.elevatedSurface.opacity(0.34), in: shape)
+                #else
                 .background(AgentPalette.elevatedSurface.opacity(0.96), in: shape)
+                #endif
                 .overlay(shape.strokeBorder(AgentPalette.hairlineBorder, lineWidth: 0.75))
                 .shadow(color: AgentPalette.softShadow, radius: 12, x: 0, y: 4)
         case .frostedPopover:
