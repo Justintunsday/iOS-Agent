@@ -1,6 +1,6 @@
 # TUTU Dot for standard iOS 16+
 
-Use the TutuDot-1.5-iOS16-unsigned artifact, unzip once, and sign the IPA with your own Apple development identity and provisioning profile in a trusted sideload tool. Install on a provisioned phone and enable Developer Mode or trust your developer identity if iOS prompts. Renew provisioning before expiry. Keep the same bundle identifier and signing team for Keychain continuity. This is not an App Store or distribution-signed build.
+Use the TutuDot-1.6-iOS16-unsigned artifact, unzip once, and sign the IPA with your own Apple development identity and provisioning profile in a trusted sideload tool. Install on a provisioned phone and enable Developer Mode or trust your developer identity if iOS prompts. Renew provisioning before expiry. Keep the same bundle identifier and signing team for Keychain continuity. This is not an App Store or distribution-signed build.
 
 Open the sliders, enter your HTTPS dots-bridge base URL (without /api/messages) and API key, and connect. Only the default channel is used. No production endpoint or credentials are embedded. Keychain stores the address and key together on this device. Enter the key again when changing the address. Removing the connection deletes this record. Messages and pending request IDs live in memory only. Reconnect resumes a pending request or retries an uncertain submit with its original idempotency key. Stopping locally does not recall a submitted message. Use Files in the TUTU profile to import a local portrait.
 
@@ -28,3 +28,21 @@ Phone and microphone are availability notices. Inline Markdown only. No read rec
 ### Optional local portrait before signing
 
 The unsigned generic IPA does not contain artwork. For an authorized local pack, add it to `Payload/TutuDot.app/TutuLocalPortrait.tutumesh` **before signing** the IPA. It is read from the app's own signed bundle, without Files or a security-scoped URL. Existing locally imported portraits take priority, and removal stays removed until the user selects 使用内置头像. Never include proprietary or private portrait data in GitHub, CI, or a public release.
+
+### 1.6 local attachments
+
+Use + for Camera, Photos or Files. Use the top portrait for avatar imports.
+One local preview at a time, up to 10 MiB. JPEG, HEIC and PNG have a
+64 megapixel cap. PDF displays page one, UTF-8 TXT displays an excerpt.
+No upload, persistent copy or message metadata is created. Remove the
+preview to resume text sending. Files requires a working system provider
+and a readable selection. If unavailable after sideloading, check the
+provider, download locally or choose a photo with Photos. P12 signing
+alone does not guarantee access. No signing key is needed for troubleshooting.
+
+The verified POST /api/messages contract carries text, channel, optional
+subscription ID, metadata and idempotency key. To enable attachments later,
+the bridge needs authenticated capability discovery, scoped upload and
+deletion with size/type limits and expiry, a documented message attachment
+reference, authorization for the intended receiver, and delivery/error
+acknowledgements. Do not place bytes, paths or access tokens into text or metadata.
