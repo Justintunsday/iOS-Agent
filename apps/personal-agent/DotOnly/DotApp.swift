@@ -145,7 +145,7 @@ private struct DotChat: View {
 
     private var inputRow: some View {
         HStack(spacing: 2) {
-            Button(action: toggleImports) { {
+            Button(action: toggleImports) {
                 Image(systemName: attachments.menu ? "xmark" : "plus").font(.title2).frame(width: 44, height: 44)
             }.accessibilityLabel(attachments.menu ? "关闭附件菜单" : "添加附件")
             TextField("发消息", text: $draft, axis: .vertical)
