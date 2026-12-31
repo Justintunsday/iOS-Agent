@@ -5,7 +5,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 shots="$PWD/build/dot-render"
 mkdir -p "$shots"
-unzip -q build/dot-only/TutuDot-1.5-iOS16-unsigned.ipa -d "$out"
+unzip -q build/dot-only/TutuDot-1.6-iOS16-unsigned.ipa -d "$out"
 app="$out/Payload/TutuDot.app"
 plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 export SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -15,7 +15,7 @@ xcrun swiftc "${flags[@]}" -module-name PersonalAgentContracts -emit-module \
 xcrun clang -isysroot "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -std=c11 -O2 -c OrbitImport/Portrait.c -o "$out/portrait.o"
 xcrun clang -isysroot "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -std=c11 -O2 -c OrbitImport/Live.c -o "$out/live.o"
 xcrun swiftc "${flags[@]}" -D DOT_ONLY -D DOT_FIXTURE -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" "$out/live.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
-  Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,ProfileSync,DotApp}.swift \
+  Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,ProfileSync,DotApp,LocalAttachments}.swift \
   App/Chat/{AvatarState,PlatformAppearance,TutuAvatar,TutuHeader}.swift -o "$app/TutuDot"
 python3 OrbitImport/test_orbit.py --fixture "$app/TutuLocalPortrait.tutumesh"
 codesign --force --sign - "$app"
@@ -81,6 +81,24 @@ xcrun simctl ui "$device" appearance dark
 sleep 6
 xcrun simctl io "$device" screenshot "$shots/dark.png"
 test -f "$docs/replied"
+wait_for_signal() {
+  for n in {1..45}; do
+    if [ -f "$docs/$1" ]; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+xcrun simctl ui "$device" appearance light
+touch "$docs/show-menu"
+wait_for_signal menu-ready
+sleep 5
+xcrun simctl io "$device" screenshot "$shots/import-menu.png"
+touch "$docs/show-preview"
+wait_for_signal preview-ready
+sleep 4
+xcrun simctl io "$device" screenshot "$shots/local-preview.png"
+touch "$docs/remove-preview"
+wait_for_signal removed
 SH
 chmod +x "$out/chat"
 python3 Tests/DotOnly/fixture.py "$out/chat" simulator
