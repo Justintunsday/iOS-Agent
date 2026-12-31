@@ -201,7 +201,7 @@ final class DotSession: ObservableObject {
     }
 
     // Only retry correlated reads. Keep the same cursor through transport failures.
-    private func poll<T>(_ read: @MainActor () async throws -> T) async throws -> T {
+    private func poll<T: Sendable>(_ read: @MainActor () async throws -> T) async throws -> T {
         let previous = status
         var attempt = 0
         while true {
@@ -223,7 +223,7 @@ final class DotSession: ObservableObject {
                 } else { throw error }
                 let delay = max(minimum, 2 << attempt)
                 attempt += 1
-                status = "连接暂时中断，\\(delay) 秒后重试…"
+                status = "连接暂时中断，\(delay) 秒后重试…"
                 try await Task.sleep(for: .seconds(delay))
             }
         }
