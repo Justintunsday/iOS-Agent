@@ -8,8 +8,10 @@ struct TutuHeader: View {
     let open: () -> Void
 
     #if DOT_ONLY
-    private let diameter: CGFloat = 74
+    private let overlap: CGFloat = -9
+    private let diameter: CGFloat = 70
     #else
+    private let overlap: CGFloat = -4
     private let diameter: CGFloat = 46
     #endif
 
@@ -17,9 +19,12 @@ struct TutuHeader: View {
         Button {
             open()
         } label: {
-            VStack(spacing: -4) {
+            VStack(spacing: overlap) {
                 TutuAvatar(avatar: avatar, state: avatarState, visible: visible)
                     .frame(width: diameter, height: diameter)
+                    #if DOT_ONLY
+                    .zIndex(1)
+                    #endif
                 Text(avatar.name)
                     #if DOT_ONLY
                     .font(.headline)

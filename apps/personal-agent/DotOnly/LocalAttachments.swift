@@ -203,26 +203,31 @@ struct AttachmentControls: ViewModifier {
 
 struct ImportMenu: View {
     @ObservedObject var state: LocalAttachments
-    @ScaledMetric private var width: CGFloat = 206
+    @ScaledMetric private var width: CGFloat = 198
 
     private func row(_ name: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 Image(systemName: symbol).font(.system(size: 19, weight: .medium))
-                    .frame(width: 40, height: 40).background(.regularMaterial, in: Circle())
+                    .frame(width: 40, height: 40)
+                    .background(Color(uiColor: .secondarySystemBackground).opacity(0.84), in: Circle())
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.055)))
+                    .accessibilityHidden(true)
                 Text(name).font(.body)
                 Spacer()
-            }.padding(.horizontal, 10).frame(minHeight: 54).contentShape(Rectangle())
+            }.padding(.horizontal, 10).frame(minHeight: 56).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             row("相机", "camera") { state.openCamera() }
-            row("照片", "photo.on.rectangle") { state.menu = false; state.photos = true }
+            row("照片", "photo") { state.menu = false; state.photos = true }
             row("文件", "folder") { state.menu = false; state.files = true }
-        }.padding(.vertical, 6).frame(width: min(width, 290))
-            .floatingGlassPopover(cornerRadius: 30)
+        }.padding(.vertical, 7).frame(width: min(width, 286))
+            .floatingGlassPopover(cornerRadius: 32)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape) { state.menu = false }
     }
 }
