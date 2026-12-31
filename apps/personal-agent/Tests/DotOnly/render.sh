@@ -5,7 +5,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 shots="$PWD/build/dot-render"
 mkdir -p "$shots"
-unzip -q build/dot-only/TutuDot-1.6-iOS16-unsigned.ipa -d "$out"
+unzip -q build/dot-only/TutuDot-1.7-iOS16-unsigned.ipa -d "$out"
 app="$out/Payload/TutuDot.app"
 plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 export SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -113,7 +113,7 @@ import sys
 root = Path(sys.argv[1])
 menu, preview = [Image.open(root/name).convert("RGB").resize((402,874)) for name in ("import-menu.png","local-preview.png")]
 # Compare the lower left of the simulator, away from transcript, keyboard and home indicator.
-box = (10,569,225,776)
+box = (10,524,225,776)
 delta = ImageChops.difference(menu,preview).crop(box)
 changed = sum(max(p)>45 for p in delta.getdata())
 print("Menu/preview changed pixels", changed)
@@ -122,4 +122,42 @@ for label,im in (("menu",menu),("preview",preview)):
     ink = sum(max(p)<140 for p in im.crop(box).getdata())
     print(label,"visible ink",ink)
     assert ink > 100
+PY
+
+# All frames are synthetic; no reference/user pixels are downloaded.
+"$out/venv/bin/python" - "$shots" <<'PY'
+import sys
+from pathlib import Path
+from PIL import Image
+root = Path(sys.argv[1])
+
+def report(folder):
+    chat = Image.open(folder/'chat.png').convert('RGB').resize((402,874))
+    menu = Image.open(folder/'import-menu.png').convert('RGB').resize((402,874))
+    bubble = [(x,y) for y in range(146,740) for x in range(250,389)
+              for r,g,b in [chat.getpixel((x,y))] if r < 40 and g > 135 and b > 218]
+    assert bubble
+    # Exclude isolated blue controls. Count only broad runs on the right.
+    rows = [y for y in set(y for _,y in bubble) if sum(v==y for _,v in bubble)>42]
+    assert rows
+    print(folder.name, "sent bubble rows", min(rows), max(rows))
+    # Read the three SF Symbol clusters, ignoring the draft itself.
+    counts = [(y,sum(max(menu.getpixel((x,y))) < 150 for x in range(28,58)))
+              for y in range(510,746)]
+    clusters = []
+    for y,n in counts:
+        if n < 2: continue
+        if not clusters or y-clusters[-1][-1] > 5: clusters.append([])
+        clusters[-1].append(y)
+    icons = [(a[0],a[-1]) for a in clusters if len(a)>=5]
+    print(folder.name, "leading menu icon ranges", icons)
+    return min(rows), icons
+
+sent,icons = report(root)
+assert len(icons)>=3, "expected all three local import icons"
+previous = root.parent/'baseline16'
+if (previous/'chat.png').exists() and (previous/'import-menu.png').exists():
+    old,_ = report(previous)
+    print("Sent bubble vertical displacement in points", sent-old)
+    assert sent > old+20, "short conversation still pinned to header"
 PY
