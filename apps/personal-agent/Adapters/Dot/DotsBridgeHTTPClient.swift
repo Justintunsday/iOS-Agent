@@ -4,6 +4,26 @@ import FoundationNetworking
 #endif
 import PersonalAgentContracts
 
+#if DOT_ONLY || DOT_FIXTURE
+// A response polling hint, never a reason to retry a POST.
+struct DotReadDelay: Error {
+    let seconds: Int
+
+    init(_ raw: String) {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let number = Int(value), number >= 0 {
+            seconds = number
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            seconds = formatter.date(from: value).map { max(0, Int(ceil($0.timeIntervalSinceNow))) } ?? 61
+        }
+    }
+}
+#endif
+
 public enum DotsBridgeClientError: Error, Sendable, Equatable {
     case invalidConfiguration(String)
     case httpError(statusCode: Int, code: String, message: String, requestID: String?)
@@ -234,6 +254,28 @@ public final class DotsBridgeHTTPClient: DotsBridgeClientProtocol, @unchecked Se
     }
 
     private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        #if DOT_ONLY || DOT_FIXTURE
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            try Task.checkCancellation()
+            throw DotsBridgeClientError.networkError(error.localizedDescription)
+        }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else {
+            throw DotsBridgeClientError.networkError("收到非 HTTP 响应")
+        }
+        if request.httpMethod == "GET", [429, 503].contains(http.statusCode),
+           let hint = http.value(forHTTPHeaderField: "Retry-After") {
+            throw DotReadDelay(hint)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw Self.parseHTTPError(statusCode: http.statusCode, data: data, headers: http.allHeaderFields)
+        }
+        return (data, http)
+        #else
         try await withCheckedThrowingContinuation { continuation in
             let task = session.dataTask(with: request) { data, response, error in
                 if let error {
@@ -252,6 +294,7 @@ public final class DotsBridgeHTTPClient: DotsBridgeClientProtocol, @unchecked Se
             }
             task.resume()
         }
+        #endif
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
