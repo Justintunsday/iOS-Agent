@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 import PersonalAgentContracts
 
 struct DotCredentials: Codable, Equatable {
@@ -16,6 +17,58 @@ struct DotCredentials: Codable, Equatable {
         #else
         return url.scheme == "https"
         #endif
+    }
+}
+
+/// One local receipt. Bind the ID and timestamp to this connection without
+/// writing the token, endpoint, original text, idempotency key or response cursor.
+struct PendingReceipt: Codable {
+    let id: String
+    let created: Int64
+    let binding: Data
+
+    static var location: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("DotRecovery/pending-v1.json")
+    }
+
+    private static func tag(_ id: String, _ created: Int64, _ account: DotCredentials, _ channel: String) -> Data {
+        let message = ["dot-receipt-v1", account.endpoint, channel, id, String(created)].joined(separator: "\u{0}")
+        return Data(HMAC<SHA256>.authenticationCode(for: Data(message.utf8),
+            using: SymmetricKey(data: Data(account.token.utf8))))
+    }
+
+    static func write(_ id: String, to url: URL, account: DotCredentials,
+                      now: Date = Date()) throws {
+        guard !id.isEmpty, id.utf8.count <= 256, !id.contains("\u{0}") else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let time = Int64(now.timeIntervalSince1970)
+        let record = Self(id: id, created: time, binding: tag(id, time, account, "default"))
+        var directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #if os(iOS)
+        var options = URLResourceValues()
+        options.isExcludedFromBackup = true
+        try directory.setResourceValues(options)
+        try JSONEncoder().encode(record).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try JSONEncoder().encode(record).write(to: url, options: .atomic)
+        #endif
+    }
+
+    static func read(_ url: URL, account: DotCredentials, channel: String = "default",
+                     now: Date = Date()) throws -> String? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let bytes = try file.read(upToCount: 4097) ?? Data()
+        guard bytes.count <= 4096, let record = try? JSONDecoder().decode(Self.self, from: bytes),
+              (0..<86400).contains(now.timeIntervalSince1970 - Double(record.created)),
+              record.binding == tag(record.id, record.created, account, channel) else {
+            try FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return record.id
     }
 }
 
@@ -38,7 +91,44 @@ final class DotSession: ObservableObject {
     private let profileLane: Bool
     private let cache = UserDefaults.standard
 
-    init(profileLane: Bool = false) { self.profileLane = profileLane }
+    @Published private(set) var recoveryAvailable = false
+    @Published private(set) var recoveryWarning: String?
+    private let receiptURL: URL?
+
+    init(profileLane: Bool = false, receiptURL: URL? = PendingReceipt.location) {
+        self.profileLane = profileLane
+        self.receiptURL = profileLane ? nil : receiptURL
+    }
+
+    private func forgetReceipt() {
+        recoveryAvailable = false
+        guard let url = receiptURL else { return }
+        do {
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            recoveryWarning = nil
+        } catch { recoveryWarning = "无法清除本机回执，请检查存储权限" }
+    }
+
+    func restore() {
+        guard recoveryAvailable, !busy, let url = receiptURL, let credentials else { return }
+        do {
+            guard let id = try PendingReceipt.read(url, account: credentials) else {
+                recoveryAvailable = false
+                status = "回执已失效，请重新连接"
+                return
+            }
+            recoveryAvailable = false
+            pendingID = id
+            cursor = 0
+            reconnect()
+        } catch { recoveryWarning = "暂时无法读取本机回执" }
+    }
+
+    func discardRecovery() {
+        guard recoveryAvailable && !busy else { return }
+        forgetReceipt()
+        status = "已清除本机回执，远端请求不受影响"
+    }
 
     func clearProfile() {
         syncTask?.cancel()
@@ -100,9 +190,11 @@ final class DotSession: ObservableObject {
     private var submission: (text: String, key: String)?
     var endpoint: String { credentials?.endpoint ?? "" }
     var hasPending: Bool { pendingID != nil || submission != nil }
-    var canSend: Bool { connected && !busy && !hasPending }
+    var canSend: Bool { !recoveryAvailable && connected && !busy && !hasPending }
 
     func configure(_ value: DotCredentials?) {
+        let firstConnection = credentials == nil && value != nil
+        if value == nil { forgetReceipt() }
         if value != credentials {
             if !profileLane {
                 if credentials != nil { clearProfile() }
@@ -112,7 +204,7 @@ final class DotSession: ObservableObject {
                     if profile != nil { syncStatus = "上次同步的配置" }
                 }
             }
-            stop()
+            if !firstConnection { stop() }
             lines.removeAll()
             credentials = value
             client = nil
@@ -123,11 +215,19 @@ final class DotSession: ObservableObject {
             return
         }
         client = DotsBridgeHTTPClient(config: DotBridgeConfig(baseURL: value.endpoint))
+        if firstConnection, let url = receiptURL {
+            do { recoveryAvailable = try PendingReceipt.read(url, account: value) != nil }
+            catch { recoveryWarning = "无法读取上次的回执" }
+        }
+        if recoveryAvailable {
+            status = "上次有未完成的请求，回执保留 24 小时"
+            return
+        }
         reconnect()
     }
 
     func reconnect() {
-        guard !busy, let client, let credentials else { return }
+        guard !recoveryAvailable, !busy, let client, let credentials else { return }
         connected = false
         status = "正在验证 default 频道…"
         start {
@@ -139,7 +239,7 @@ final class DotSession: ObservableObject {
             guard subscriptions.contains(where: Self.activeDefault) else { throw Failure.noChannel }
             self.connected = true
             self.status = "Dot 已连接"
-            self.sync()
+            if !self.hasPending { self.sync() }
             try await self.resume(client, credentials.token)
         }
     }
@@ -163,6 +263,7 @@ final class DotSession: ObservableObject {
     }
 
     func stop() {
+        forgetReceipt()
         worker?.cancel()
         worker = nil
         submission = nil
@@ -239,6 +340,10 @@ final class DotSession: ObservableObject {
             pendingID = ack.requestID
             self.submission = nil
             if terminal(ack) { return }
+            if let url = receiptURL, let credentials {
+                do { try PendingReceipt.write(ack.requestID, to: url, account: credentials) }
+                catch { recoveryWarning = "未能保存回执，退出后无法恢复等待" }
+            }
         }
         guard let id = pendingID else { return }
         status = "等待 Dot 回复…"
@@ -301,6 +406,7 @@ final class DotSession: ObservableObject {
     }
 
     private func finish(_ message: String, reply: String? = nil) {
+        forgetReceipt()
         if let reply { lines.append(DotLine(text: reply, user: false)) }
         status = message
         pendingID = nil

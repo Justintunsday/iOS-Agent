@@ -4,7 +4,7 @@ import CryptoKit
 @main
 struct Smoke {
     @MainActor static func main() async throws {
-        let session = DotSession()
+        let session = DotSession(receiptURL: nil)
         session.clearProfile()
         precondition(DotProfile.parse(Data(#"{"schema":"tutu.profile.v1","error":"profile_unavailable"}"#.utf8)) == nil)
         precondition((try? PortraitPack.unwrap(Data("TUTUPK1\0".utf8))) == nil)
@@ -15,6 +15,61 @@ struct Smoke {
                 try await Task.sleep(for: .milliseconds(40))
             }
             fatalError("fixture timeout")
+        }
+        let credentials = DotCredentials(endpoint: url, token: "fixture")
+        if CommandLine.arguments.count == 4 {
+            let file = URL(fileURLWithPath: CommandLine.arguments[3])
+            let relaunched = DotSession(receiptURL: file)
+            switch CommandLine.arguments[2] {
+            case "seed":
+                UserDefaults.standard.set(Date().timeIntervalSince1970 + 150, forKey: "portraitRetry")
+                relaunched.configure(credentials)
+                try await wait { relaunched.canSend }
+                relaunched.send("only in memory")
+                try await wait { relaunched.status == "before restart" }
+                precondition(relaunched.pendingID == "receipt-1")
+                // Leave the worker suspended. The process exits without stop().
+            case "recover":
+                relaunched.configure(credentials)
+                precondition(relaunched.recoveryAvailable && !relaunched.busy && !relaunched.canSend)
+                relaunched.reconnect()
+                precondition(!relaunched.busy && relaunched.lines.isEmpty)
+                relaunched.restore()
+                try await wait { !relaunched.busy }
+                precondition(relaunched.pendingID == "receipt-1" && !relaunched.connected)
+                relaunched.reconnect()
+                try await wait { !relaunched.busy }
+                precondition(relaunched.lines.map(\.text) == ["after restart"])
+                precondition(!FileManager.default.fileExists(atPath: file.path))
+            default:
+                func seed() throws { try PendingReceipt.write("receipt-1", to: file, account: credentials) }
+                try seed()
+                relaunched.configure(credentials)
+                precondition(relaunched.recoveryAvailable)
+                relaunched.discardRecovery()
+                precondition(!FileManager.default.fileExists(atPath: file.path))
+                try seed()
+                let cancelled = DotSession(receiptURL: file)
+                cancelled.configure(credentials)
+                cancelled.restore()
+                cancelled.stop()
+                precondition(!FileManager.default.fileExists(atPath: file.path))
+                for other in [DotCredentials(endpoint: url, token: "other"), DotCredentials(endpoint: url+"/other", token: "fixture")] {
+                    try seed()
+                    let found = try PendingReceipt.read(file, account: other)
+                    precondition(found == nil)
+                }
+                try seed()
+                let foreign = try PendingReceipt.read(file, account: credentials, channel: "other")
+                precondition(foreign == nil)
+                try seed()
+                let expired = try PendingReceipt.read(file, account: credentials, now: Date().addingTimeInterval(86401))
+                precondition(expired == nil)
+                try Data("bad".utf8).write(to: file)
+                let corrupt = try PendingReceipt.read(file, account: credentials)
+                precondition(corrupt == nil)
+            }
+            return
         }
         for token in ["invalid", "expired", "fixture"] {
             session.configure(DotCredentials(endpoint: url, token: token))
