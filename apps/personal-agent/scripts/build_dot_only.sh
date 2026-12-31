@@ -34,7 +34,7 @@ app = pathlib.Path(sys.argv[1])
 with (app/'Info.plist').open('wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='com.personalagent.tutudot', CFBundleName='TutuDot',
         CFBundleDisplayName='TUTU Dot', CFBundleExecutable='TutuDot', CFBundlePackageType='APPL',
-        CFBundleVersion='7', CFBundleShortVersionString='1.6', NSCameraUsageDescription='仅在你选择相机时拍摄照片供本机预览。', CFBundleInfoDictionaryVersion='6.0',
+        CFBundleVersion='8', CFBundleShortVersionString='1.7', NSCameraUsageDescription='仅在你选择相机时拍摄照片供本机预览。', CFBundleInfoDictionaryVersion='6.0',
         CFBundleSupportedPlatforms=['iPhoneOS'], UIDeviceFamily=[1,2], MinimumOSVersion='16.0',
         LSRequiresIPhoneOS=True, UILaunchScreen={}, UIApplicationSceneManifest={
         'UIApplicationSupportsMultipleScenes':False}, NSLocalNetworkUsageDescription='连接你配置的局域网 Dot 服务。'), f)
@@ -48,18 +48,18 @@ if grep -Ei 'libroot|substrate|ellekit|/var/jb|/private/preboot' "$out/deps" ||
 fi
 if codesign -d "$app/TutuDot" 2>/dev/null; then codesign --remove-signature "$app/TutuDot"; fi
 if codesign -d "$app/TutuDot" 2>/dev/null; then exit 1; fi
-(cd "$out" && zip -qr TutuDot-1.6-iOS16-unsigned.ipa Payload)
-unzip -t "$out/TutuDot-1.6-iOS16-unsigned.ipa"
-cp "$out/TutuDot-1.6-iOS16-unsigned.ipa" build/dot-only/
+(cd "$out" && zip -qr TutuDot-1.7-iOS16-unsigned.ipa Payload)
+unzip -t "$out/TutuDot-1.7-iOS16-unsigned.ipa"
+cp "$out/TutuDot-1.7-iOS16-unsigned.ipa" build/dot-only/
 
-python3 - "$out/TutuDot-1.6-iOS16-unsigned.ipa" <<'PY'
+python3 - "$out/TutuDot-1.7-iOS16-unsigned.ipa" <<'PY'
 import hashlib, plistlib, sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     prefix = "Payload/TutuDot.app/"
     assert sorted(i.filename for i in z.infolist() if not i.is_dir()) == [prefix+"Info.plist", prefix+"TutuDot"]
     info = plistlib.loads(z.read(prefix+"Info.plist"))
     assert info["NSCameraUsageDescription"] and info["MinimumOSVersion"] == "16.0"
-    assert info["CFBundleShortVersionString"] == "1.6"
+    assert info["CFBundleShortVersionString"] == "1.7"
     assert b"--import-fixture" not in z.read(prefix+"TutuDot")
 print("Generic IPA SHA256", hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())
 PY
