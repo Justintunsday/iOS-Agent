@@ -5,7 +5,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct AvatarDescriptor {
-    let name = "TUTU"
+    var name = "TUTU"
     private(set) var portrait: UIImage?
 
     #if DOT_ONLY
@@ -29,7 +29,7 @@ struct AvatarDescriptor {
         mesh = nil
         if FileManager.default.fileExists(atPath: file.path) {
             guard let bytes = try? OrbitPortrait.read(file) else { return }
-            let model = OrbitPortrait(data: bytes)
+            guard let model = try? OrbitPortrait(data: bytes) else { return }
             if model.live {
                 portrait = model.image(model.pixels(time: 0, activity: 0, tap: -1))
                 if portrait != nil { mesh = model }
@@ -67,9 +67,10 @@ struct AvatarDescriptor {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         #if DOT_ONLY
         if url.pathExtension.lowercased() == "tutumesh" {
-            let model = OrbitPortrait(data: try OrbitPortrait.read(url))
+            let bytes = try OrbitPortrait.read(url)
+            let model = try OrbitPortrait(data: bytes)
             guard let image = model.image(model.pixels(time: 0, activity: 0, tap: -1)),
-                  let data = (model.live ? Optional(model.data) : image.pngData()) else { throw CocoaError(.fileReadCorruptFile) }
+                  let data = (model.live ? Optional(bytes) : image.pngData()) else { throw CocoaError(.fileReadCorruptFile) }
             try save(data)
             mesh = model.live ? model : nil
             portrait = image
@@ -141,8 +142,12 @@ struct TutuAvatar: AvatarSurface {
             scheduledArtwork(live)
             #endif
         }
+        #if DOT_ONLY
+        .mask { if avatar.mesh == nil { Circle() } else { Rectangle() } }
+        #else
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(.white.opacity(0.6), lineWidth: 1))
+        #endif
         .overlay(alignment: .bottomTrailing) {
             if state != .idle {
                 Image(systemName: statusIcon)
@@ -279,7 +284,7 @@ struct TutuProfile: View {
                 case .failure: failed = true
                 }
             }
-            .alert("无法更新头像，请检查图片或本机存储空间。", isPresented: $failed) {
+            .alert("无法更新头像，请检查文件格式、版本、完整性或存储空间。", isPresented: $failed) {
                 Button("好", role: .cancel) {}
             }
         }

@@ -4,6 +4,11 @@ import UIKit
 struct OrbitPortrait: Sendable {
     let id = UUID()
     let data: Data
+    let pack: PortraitPack?
+
+    init(data: Data) throws {
+        (pack, self.data) = try PortraitPack.unwrap(data)
+    }
 
     static func read(_ url: URL) throws -> Data {
         let invalid = CocoaError(.fileReadCorruptFile)

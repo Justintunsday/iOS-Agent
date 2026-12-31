@@ -1,7 +1,26 @@
 # TUTU Dot for standard iOS 16+
 
-Use the TutuDot-1.3-iOS16-unsigned artifact, unzip once, and sign the IPA with your own Apple development identity and provisioning profile in a trusted sideload tool. Install on a provisioned phone and enable Developer Mode or trust your developer identity if iOS prompts. Renew provisioning before expiry. Keep the same bundle identifier and signing team for Keychain continuity. This is not an App Store or distribution-signed build.
+Use the TutuDot-1.4-iOS16-unsigned artifact, unzip once, and sign the IPA with your own Apple development identity and provisioning profile in a trusted sideload tool. Install on a provisioned phone and enable Developer Mode or trust your developer identity if iOS prompts. Renew provisioning before expiry. Keep the same bundle identifier and signing team for Keychain continuity. This is not an App Store or distribution-signed build.
 
 Open the sliders, enter your HTTPS dots-bridge base URL (without /api/messages) and API key, and connect. Only the default channel is used. No production endpoint or credentials are embedded. Keychain stores the address and key together on this device. Enter the key again when changing the address. Removing the connection deletes this record. Messages and pending request IDs live in memory only. Reconnect resumes a pending request or retries an uncertain submit with its original idempotency key. Stopping locally does not recall a submitted message. Use Files in the TUTU profile to import a local portrait.
 
 From apps/personal-agent on macOS with Xcode 26 run `bash scripts/build_dot_only.sh`. The host fixture uses only loopback and synthetic credentials. The iPhoneOS executable uses HTTPS only, an explicit source allowlist and no special entitlements. CI verifies the archive, architecture, dependencies and absence of a signature. No device or production Dot validation.
+
+### 1.4 profile and layout
+
+Use the top left menu to sync an appearance or inspect the installed revision.
+On connection and foreground verification, a separate default-channel session sends
+`/tutu-profile-sync v1` if due (15 min freshness, 24 h cache lifetime at refresh,
+3 min error cooldown). Only name and appearance are requested. Changing credentials
+invalidates the cache. The local portrait remains visible on mismatch or failure.
+Tap the portrait or + to install a replacement. The app never downloads artwork.
+For a compatible authorized local export, add `--pink-bow --double-highlights`
+to the converter. This emits TUTUPK1 with a little-endian UInt32 JSON length,
+up to 4096 bytes of manifest, and six-layer TUTUM02 data. Only compatibility 3
+and SDK 0.24.0 are supported. Payload SHA-256 detects corruption, not authorship.
+Older untagged portraits are local overrides. Highlight positions follow the
+paired eye anchors. Lighting, fibers and animation remain independent approximations.
+
+Design14 is a manual baseline. Tests/DotOnly/render.sh captures light/dark
+loopback chat and measures synthetic portrait motion on the iOS 26 simulator.
+Phone and microphone are availability notices. Inline Markdown only. No read receipts.

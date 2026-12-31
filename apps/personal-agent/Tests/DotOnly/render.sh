@@ -5,7 +5,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 shots="$PWD/build/dot-render"
 mkdir -p "$shots"
-unzip -q build/dot-only/TutuDot-1.3-iOS16-unsigned.ipa -d "$out"
+unzip -q build/dot-only/TutuDot-1.4-iOS16-unsigned.ipa -d "$out"
 app="$out/Payload/TutuDot.app"
 plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
 export SDKROOT=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -14,8 +14,8 @@ xcrun swiftc "${flags[@]}" -module-name PersonalAgentContracts -emit-module \
   -emit-module-path "$out/PersonalAgentContracts.swiftmodule" -emit-object Contracts/Tools/DotContracts.swift -o "$out/contracts.o"
 xcrun clang -isysroot "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -std=c11 -O2 -c OrbitImport/Portrait.c -o "$out/portrait.o"
 xcrun clang -isysroot "$SDKROOT" -target "$(uname -m)-apple-ios16.0-simulator" -std=c11 -O2 -c OrbitImport/Live.c -o "$out/live.o"
-xcrun swiftc "${flags[@]}" -D DOT_ONLY -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" "$out/live.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
-  Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,DotApp}.swift \
+xcrun swiftc "${flags[@]}" -D DOT_ONLY -D DOT_FIXTURE -import-objc-header OrbitImport/Portrait.h "$out/portrait.o" "$out/live.o" OrbitImport/OrbitPortrait.swift -D PERSONAL_AGENT_IOS26 -I "$out" "$out/contracts.o" \
+  Adapters/Dot/DotsBridgeHTTPClient.swift DotOnly/{DotSession,ProfileSync,DotApp}.swift \
   App/Chat/{AvatarState,PlatformAppearance,TutuAvatar,TutuHeader}.swift -o "$app/TutuDot"
 codesign --force --sign - "$app"
 unset SDKROOT
@@ -30,17 +30,19 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 xcrun simctl ui "$device" appearance light
 container=$(xcrun simctl get_app_container "$device" com.personalagent.tutudot data)
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
 python3 OrbitImport/test_orbit.py --fixture "$container/Documents/probe.tutumesh"
 python3 -m venv "$out/venv"
 "$out/venv/bin/pip" install -q "Pillow<14"
 wait_for_home() {
-  for attempt in {1..15}; do
+  for attempt in {1..30}; do
     sleep 3
     xcrun simctl io "$device" screenshot "$out/probe.png"
     if "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$out" --probe; then
       return
     fi
   done
+  cp "$out/probe.png" "$shots/failed.png"
   echo "Home screen never rendered"
   return 1
 }
@@ -50,11 +52,37 @@ for n in 1 2 3 4 5; do
   xcrun simctl io "$device" screenshot "$shots/live$n.png"
   sleep 0.35
 done
-xcrun simctl terminate "$device" com.personalagent.tutudot
-xcrun simctl launch "$device" com.personalagent.tutudot --empty-account --static-avatar
-wait_for_home
+export docs="$container/Documents"
+touch "$docs/freeze"
+for n in {1..60}; do
+  if [ -f "$docs/frozen" ]; then break; fi
+  sleep 1
+done
+sleep 3
 for n in 1 2; do
   xcrun simctl io "$device" screenshot "$shots/static$n.png"
   sleep 0.7
 done
+
+export device shots
+cat > "$out/chat" <<'SH'
+#!/bin/bash
+set -eu
+echo "$1" > "$docs/tmp-endpoint"
+mv "$docs/tmp-endpoint" "$docs/endpoint"
+for n in {1..110}; do
+  if [ -f "$docs/replied" ]; then break; fi
+  sleep 1
+done
+sleep 5
+xcrun simctl io "$device" screenshot "$shots/chat.png"
+xcrun simctl ui "$device" appearance dark
+sleep 6
+xcrun simctl io "$device" screenshot "$shots/dark.png"
+test -f "$docs/replied"
+SH
+chmod +x "$out/chat"
+python3 Tests/DotOnly/fixture.py "$out/chat" simulator
+"$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots" --chat
+test -f "$docs/frozen"
 "$out/venv/bin/python" Tests/DotOnly/verify_frames.py "$shots"

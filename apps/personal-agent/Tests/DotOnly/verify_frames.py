@@ -27,6 +27,15 @@ if sys.argv[2:] == ["--probe"]:
     crop("probe.png")
     sys.exit(0)
 
+if sys.argv[2:] == ["--chat"]:
+    for name in ("chat.png", "dark.png"):
+        im = Image.open(root / name).convert("RGB")
+        w,h = im.size
+        pixels = list(im.crop((w*3//5,h//7,w, h*3//5)).getdata())
+        assert sum(r < 55 and 120 < g < 210 and b > 200 for r,g,b in pixels) > 3000, "missing sent bubble"
+        assert (sum(im.getpixel((3,h//4))) < 360) == (name == "dark.png")
+    sys.exit(0)
+
 frames = [crop(f"live{i}.png") for i in range(1, 6)]
 motion = max(changed(frames[0], other) for other in frames[1:])
 static = changed(crop("static1.png"), crop("static2.png"))
