@@ -136,7 +136,7 @@ private struct DotChat: View {
         .overlay(alignment: .bottomLeading) {
             if attachments.menu {
                 ImportMenu(state: attachments).padding(.leading, 12)
-                    .alignmentGuide(.bottom) { $0[.top] + 74 }
+                    .alignmentGuide(.bottom) { $0.height + 74 }
                     .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
             }
         }
