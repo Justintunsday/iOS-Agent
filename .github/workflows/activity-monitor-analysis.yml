@@ -124,6 +124,100 @@ jobs:
               emit("annotated metric call sites", dict(calls.most_common(23)))
               emit("annotated ObjC reference counts", dict(hints.most_common(20)))
 
+              # Link annotated reads to method boundaries. Do not print addresses, code or raw disassembly.
+              if path != main:
+                  return
+              from bisect import bisect_right
+              from collections import defaultdict
+              def dyld(mode):
+                  return run("xcrun", "dyld_info", "-arch", arch, mode, path)
+              objc = dyld("-objc")
+              functions = dyld("-function_starts")
+              dis = dyld("-disassemble")
+              methods = {}
+              for ptr,cls,name in re.findall(r"(?m)^\s*0x(\w+)\s+[+-]\[([\w.()]+) ([\w:]+)\]",objc):
+                  if int(ptr,16):
+                      methods[int(ptr,16)] = cls+"."+name
+              starts = sorted({int(x,16) for x in re.findall(r"(?m)^\s*0x([0-9a-fA-F]+)\s+", functions)})
+              emit("methods / function starts / matches", [len(methods),len(starts),len(set(starts)&set(methods))])
+              emit("annotation tools", (bool(objc),bool(functions),bool(dis)))
+              model = re.compile(r"^SM(?:SystemStatistics|StatisticsManager|StatisticsBuffer|CPUMonitor|CPUInfo|Process|ProcessController|SampleReader|SampleFrame|NetworkMonitor|NetworkStatistics|GPUMonitor)$")
+              fields = re.compile(r"^[a-z].*(?:sampl|statist|refresh|process|interval|data|frame|network|disk|memory|cpu|energy|rate|update|bytes|load|delta|snapshot|timer|tick|read|monitor|history|calculate|collect|internal)", re.I)
+              for cls in sorted({n.split('.')[0] for n in methods.values() if model.fullmatch(n.split('.')[0])}):
+                  show("model "+cls, [n.split('.',1)[1] for n in methods.values() if n.startswith(cls+'.')
+                       and not n.split('.',1)[1].startswith(("set","_set")) and fields.search(n.split('.',1)[1])],28)
+              group = re.compile(r"^(?:sysmon|systemstats|telemetry|sm_|responsibility|os_proc|os_variant|rusage)",re.I)
+              show("system library imports", [s for s in symbols if group.search(s)],55)
+              show("system import origins", [s.strip().split("external ")[-1] for s in run(
+                  "xcrun","nm","-arch",arch,"-um",path).splitlines() if re.search(r"\(from (?:lib)?(?:sysmon|systemstats)\)",s)],36)
+              if ios:
+                  stubs = {s.stem for s in (P(ios)/"usr/lib").glob("*.tbd")}
+                  test = ["libsysmon","libsystemstats","libIOReport","libSystem","libobjc"]
+                  emit("top-level public iOS SDK tbd stubs", {s:(s in stubs) for s in test})
+                  for plat in ["iphoneos", "macosx"]:
+                      base = P(run("xcrun","--sdk",plat,"--show-sdk-path"))
+                      headers = ["mach/mach_host.h","libproc.h","sys/sysctl.h","sysmon.h","mach/task_info.h"]
+                      emit(plat+" public headers", {h:(base/"usr/include"/h).is_file() for h in headers})
+              if not starts:
+                  return
+              def parent(addr):
+                  i = bisect_right(starts,addr)-1
+                  return starts[i] if 0 <= i < len(starts) else None
+              edges = defaultdict(set)
+              objc_refs = defaultdict(set)
+              math_ops = defaultdict(Counter)
+              local_calls = defaultdict(set)
+              picked = symbols & {s for s in symbols if api.search(s) or group.search(s)}
+              picked.update(["NSApplicationMain"])
+              selected = re.compile(r"^(?:SM(?:SystemStatistics|StatisticsManager|StatisticsBuffer|CPUMonitor|CPUInfo|Process|"
+                                    r"ProcessController|SampleReader|SampleFrame|NetworkMonitor|NetworkStatistics|GPUMonitor|"
+                                    r"CPUGraphController|DiskGraphController|MemoryGraphController|NetworkGraphController))\.")
+              rows = {}
+              for line in asm.splitlines():
+                  loc = re.match(r"^([0-9a-fA-F]{8,16})\s+(.*)",line)
+                  if not loc:
+                      continue
+                  addr = int(loc[1],16)
+                  func = parent(addr)
+                  if not func:
+                      continue
+                  rows[addr] = func
+                  text = loc[2]
+                  call = re.search(r"\b(?:bl|b)\s+(0x[0-9a-fA-F]+)",text)
+                  if call and int(call[1],16) in methods:
+                      local_calls[func].add(methods[int(call[1],16)])
+                  target = re.search(r"symbol stub for:\s*_?([A-Za-z0-9_$:]+)",text)
+                  if target and target[1].lstrip("_") in picked and re.search(r"\b(?:bl|b)\s",text):
+                      edges[func].add(target[1].lstrip("_"))
+                  op = re.search(r"\b(fdiv|fmul|fsub|udiv|sdiv)\b",text)
+                  if op:
+                      math_ops[func][op[1]] += 1
+              for line in dis.splitlines():
+                  loc = re.match(r"^\s*0x([0-9a-fA-F]+)\s+(\w+)\s+(.*)",line)
+                  if not loc or loc[2] not in ("b","bl","adrp","add","ldr"):
+                      continue
+                  func = rows.get(int(loc[1],16))
+                  if not func or func not in methods or not selected.match(methods[func]):
+                      continue
+                  for word in re.findall(r"[A-Za-z][A-Za-z0-9_:]{3,82}",loc[3]):
+                      if word in names and fields.search(word) and not word.startswith("set"):
+                          objc_refs[func].add(word)
+              emit("mapped assembly rows / functions with metric calls", (len(rows),len(edges)))
+              for func in sorted(edges):
+                  if func in methods:
+                      show("direct "+methods[func], edges[func],18)
+              show("outside named ObjC entries", [n for f in edges if f not in methods for n in edges[f]])
+              for func in sorted(local_calls):
+                  if func in methods and selected.match(methods[func]):
+                      show("local "+methods[func], local_calls[func],10)
+              ranked = sorted(objc_refs,key=lambda f: (-len(objc_refs[f]),methods[f]))
+              for func in ranked[:22]:
+                  show("metric references "+methods[func], objc_refs[func],15)
+              for func in sorted(math_ops):
+                  if func in methods and selected.match(methods[func]) and (fields.search(methods[func].split(".",1)[1]) or func in edges):
+                      if any("div" in op for op in math_ops[func]):
+                          emit("arithmetic "+methods[func],dict(math_ops[func]))
+
           emit("macOS",run("sw_vers","-productVersion")+" "+run("sw_vers","-buildVersion"))
           emit("app", [info.get(key) for key in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "NSPrincipalClass","NSMainNibFile","NSMainStoryboardFile")])
           run("/usr/bin/codesign", "--verify", "--strict", root, required=True)
