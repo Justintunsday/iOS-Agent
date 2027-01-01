@@ -1,0 +1,153 @@
+name: Activity Monitor portability study
+'on':
+  push:
+    branches: ['research/activity-monitor-macos26']
+    paths: ['.github/workflows/activity-monitor-analysis.yml']
+
+permissions: {}
+jobs:
+  inspect:
+    name: Static macOS 26 dependency and sampling summary
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      # No checkout, repository token, third-party actions, binary copy or artifact upload.
+      - name: Read signed system application metadata (no launch)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          """Print a bounded portability summary, never raw program bytes or disassembly."""
+          import hashlib
+          import pathlib
+          import plistlib
+          import re
+          import subprocess
+          from collections import Counter
+
+          P = pathlib.Path
+          root = P("/System/Applications/Utilities/Activity Monitor.app")
+          contents = root / "Contents"
+          main = contents / "MacOS/Activity Monitor"
+          info = plistlib.loads((contents / "Info.plist").read_bytes())
+          assert info["CFBundleIdentifier"] == "com.apple.ActivityMonitor"
+          assert main.is_file() and main.resolve().is_relative_to(root.resolve())
+
+          def run(*args, required=False):
+              result = subprocess.run(list(map(str, args)), stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, timeout=50)
+              if result.returncode and required:
+                  raise SystemExit(f"{args[0]} failed: status {result.returncode}")
+              return result.stdout.decode("utf8", errors="replace").strip() if not result.returncode else ""
+
+          def emit(key, value):
+              # All data below is derived from public SDK or system app files.
+              line = re.sub(r"[\x00-\x1f\x7f]", " ", str(value))
+              print(f"AM | {key} | {line[:2200]}", flush=True)
+
+          def show(key, values, limit=40):
+              values = sorted(set(values))
+              emit(key + f" ({len(values)})", ", ".join(values[:limit]) or "(none observed)")
+
+          def words(data):
+              return [s[:-1].decode("ascii") for s in re.findall(rb"[\x20-\x7e]{4,180}\x00", data)]
+
+          def stats(arch, path):
+              def otool(opt):
+                  return run("xcrun", "otool", "-arch", arch, opt, path)
+              loads = otool("-l")
+              assert "LC_SEGMENT_64" in loads
+              for field in ("platform", "minos", "sdk", "uuid"):
+                  match = re.search(r"(?m)^\s*" + field + r"\s+(\S+)", loads)
+                  if match:
+                      emit(field, match[1])
+              sizes = re.findall(r"sectname\s+(\S+)\s+segname\s+\S+\s+addr\s+\S+\s+size\s+(0x\w+)", loads)
+              parts = {s:int(n,16) for s,n in sizes}
+              emit("layout bytes", {k:v for k,v in parts.items() if k in {
+                  "__text","__objc_classlist","__objc_methname","__objc_selrefs","__swift5_types","__swift5_proto"}})
+              libs = [s.strip().split(" (compatibility")[0] for s in otool("-L").splitlines()[1:] if s.strip()]
+              public = [s.split("/")[-1] for s in libs if "/Frameworks/" in s and "/PrivateFrameworks/" not in s]
+              show("frameworks", public, 64)
+              show("private frameworks", [s.split("/")[-1] for s in libs if "/PrivateFrameworks/" in s])
+              show("other libraries", [s.split("/")[-1] for s in libs if ".framework/" not in s], 48)
+              if ios:
+                  show("no matching iPhoneOS public framework", [s for s in public
+                       if not (P(ios) / "System/Library/Frameworks" / (s+".framework")).exists()])
+              imports = run("xcrun", "nm", "-arch", arch, "-u", "-j", path)
+              symbols = {x.strip().lstrip("_") for x in imports.splitlines() if x.strip()}
+              emit("undefined symbols", len(symbols))
+              show("UI imports", {x.split("$")[-1] for x in symbols if re.search(
+                   r"OBJC_CLASS_\$_NS(?:Application|Table|Outline|Window|View|Menu|Panel|Image|Status|Toolbar|Search|Scroll)|NSApplicationMain|OBJC_CLASS_\$_UI(?:Application|View)", x)})
+              api = re.compile(r"^(?:proc_|libtop|host_|mach_host_|mach_time|mach_absolute|task_info|task_threads|thread_info|"
+                               r"sysctl|getifaddrs|if_name|rusage|getrusage|IOPS|IOPM|IOReport|IORegistry|IOService|"
+                               r"memorystatus|vm_stat|xpc_connection_|dispatch_(?:source|timer)|NStat|os_proc|KERN_)",re.I)
+              show("metric and transport imports", {x for x in symbols if api.search(x)}, 65)
+              show("bridge types", {x.split("$")[-1] for x in symbols if re.search(
+                   r"OBJC_CLASS_.*(?:Process|Statistic|Sampler|Energy|Power|Network|XPC|Memory|Usage|Activity|Metrics|Monitor|Resource|Graph|Performance|Timer)",x)})
+              # Keep only short names pertaining to the product's UI and metric pipeline.
+              interesting = re.compile(r"cpu|mem(?:ory)?pressure|footprint|physmem|phys_memory|sampl|energy|"
+                                       r"disk(?:read|writ|io)|network|process(?:list|es|info|table|data|model|stat|group)|"
+                                       r"refresh|loadaverage|bytes(?:read|written|in|out)|systemstat|interval|update(?:data|stat|chart|graph|process|cpu|memory)|"
+                                       r"fetch(?:data|stat|process)|powerusage|history|threadcount",re.I)
+              meths = otool("-ov")
+              method_names = set(re.findall(r"(?m)^\s*name\s+(?:0x[0-9a-fA-F]+\s+)*(?:\S+\s+->\s+)?([A-Za-z][A-Za-z0-9_:]{3,85})\s*$", meths))
+              names = set()
+              # Extract just class-name and selector sections if present.
+              for section in ("__objc_classname","__objc_methname"):
+                  listing = run("xcrun","otool","-arch",arch,"-v","-s","__TEXT",section,path)
+                  entries = set(re.findall(r"(?m)^[0-9a-fA-F]{8,16}\s+([A-Za-z][A-Za-z0-9_:]{2,92})\s*$",listing))
+                  if section == "__objc_classname":
+                      show("types of interest", [w for w in entries if re.search(
+                           r"Process|Sampl|Memory|Meter|Usage|Network|Monitor|CPU|Graph|Statistics|Energy|Disk|History|Table|DataSource|Activity|Summary",w,re.I)],36)
+                  else:
+                      names = entries
+              show("ObjC metadata matches", [w for w in method_names if interesting.search(w)],36)
+              if not names:
+                  names = {w for w in words(path.read_bytes()) if re.fullmatch("[A-Za-z][A-Za-z0-9_:]{2,85}",w)}
+                  label = "string hints (all slices)"
+              else:
+                  label = "selectors"
+              relevant = [w for w in names if interesting.search(w) and not w.startswith(("accessibility","_"))]
+              show(label, relevant, 55)
+              # Only aggregate direct call-site annotations. A static reference is not runtime proof.
+              asm = otool("-tvV")
+              calls = Counter()
+              hints = Counter()
+              for line in asm.splitlines():
+                  target = re.search(r"(?:symbol stub for:|symbol stub for |branch target:)\s*_?([A-Za-z0-9_$:]+)", line)
+                  if target and api.search(target[1].lstrip("_")):
+                      calls[target[1]] += 1
+                  if "Objc" in line or "objc_msgSend" in line or "ObjC" in line:
+                      for word in re.findall(r"[A-Za-z][A-Za-z0-9_:]{3,74}",line):
+                          if interesting.search(word) and word in names:
+                              hints[word] += 1
+              emit("annotated metric call sites", dict(calls.most_common(23)))
+              emit("annotated ObjC reference counts", dict(hints.most_common(20)))
+
+          emit("macOS",run("sw_vers","-productVersion")+" "+run("sw_vers","-buildVersion"))
+          emit("app", [info.get(key) for key in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "NSPrincipalClass","NSMainNibFile","NSMainStoryboardFile")])
+          run("/usr/bin/codesign", "--verify", "--strict", root, required=True)
+          emit("bundle signature", "verified")
+          ios = run("xcrun","--sdk","iphoneos","--show-sdk-path")
+          emit("iOS SDK", run("xcrun","--sdk","iphoneos","--show-sdk-version") if ios else "not present")
+          resources = Counter(f.suffix for f in contents.rglob("*") if f.suffix in (".xpc",".framework",".nib",".storyboardc",".appex",".bundle",".car"))
+          emit("resource counts",dict(resources))
+          images = [main]
+          for f in sorted(contents.rglob("*")):
+              if f == main or f.is_symlink() or not f.is_file() or not f.resolve().is_relative_to(root.resolve()):
+                  continue
+              if f.stat().st_mode & 0o111 and "Mach-O" in run("file","-b",f):
+                  images.append(f)
+          show("bundled executable names", [f.name for f in images])
+          for binary in images[:6]:
+              arches = run("xcrun","lipo","-archs",binary,required=True).split()
+              emit("image", (binary.name,arches,binary.stat().st_size,hashlib.sha256(binary.read_bytes()).hexdigest()))
+              arch = next((x for x in ("arm64e","arm64","x86_64") if x in arches),None)
+              if not arch:
+                  if binary == main:
+                      raise SystemExit("No supported slice")
+                  continue
+              emit("inspected slice",arch)
+              stats(arch,binary)
+          emit("done","Static analysis only. No application was launched.")
+          PY
