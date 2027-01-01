@@ -218,6 +218,93 @@ jobs:
                       if any("div" in op for op in math_ops[func]):
                           emit("arithmetic "+methods[func],dict(math_ops[func]))
 
+              # A stub name alone does not show which imported symbols appear in an iOS SDK.
+              # Read only the shipping metadata, without linking or running any private API.
+              for plat in ("iphoneos","macosx"):
+                  sdk_path = run("xcrun","--sdk",plat,"--show-sdk-path")
+                  if not sdk_path:
+                      continue
+                  sdk_root = P(sdk_path)
+                  for library, prefix in (("libsysmon","sysmon_"),("libsystemstats","systemstats_"),("libIOReport","IOReport")):
+                      stub = sdk_root / "usr" / "lib" / (library+".tbd")
+                      if not stub.is_file():
+                          emit(plat+" "+library,"no top-level stub")
+                          continue
+                      content = stub.read_text(errors="ignore")
+                      keys = {s for s in symbols if s.startswith(prefix)}
+                      found = {s for s in keys if re.search(r"(?<!\w)_" + re.escape(s) + r"(?!\w)",content)}
+                      emit(plat+" "+library+" imported names in stub", (len(found),len(keys)))
+                  frameworks = sdk_root/"System/Library/Frameworks"
+                  for fw in ("AppKit","NetworkStatistics","Cocoa"):
+                      bundle = frameworks/(fw+".framework")
+                      emit(plat+" "+fw+" public framework present",bundle.is_dir())
+              # Group only metric-related references and aggregate math, never machine instructions.
+              focus = re.compile(r"^(?:SMStatisticsManager\.(?:init|processSystemSysmonTable:|updateCPUStatistics)|"
+                  r"SMProcessController\.(?:_processSysmonTable:updateTable:|_updateSysmonRequest|updateTable|changeUpdateFrequency:)|"
+                  r"SMProcess\.(?:initWithSysmonRow:sampleInterval:|updateWithSysmonRow:sampleInterval:inspected:)|"
+                  r"SMSystemStatistics\.set(?:Disk|Network)\w+:|SMMemoryGraphController\.didReceiveSystemStatisticsUpdateNotification:)$")
+              metric_names = re.compile(r"sysmon|statistics|sample|[Dd]elta|network|[Cc][Pp][Uu]|[Ww]akeups|"
+                  r"[Rr]ate|[Ii]nterval|[Tt]ime|[Pp]rocess|[Rr]efresh|[Uu]pdate|[Dd]ata|[Mm]emory|[Pp]ressure|"
+                  r"[Cc]ount|[Ss]peed|[Hh]istory|[Tt]hreads|[Bb]ytes|[Uu]sage|[Tt]able",re.I)
+              refs = defaultdict(list)
+              ops = defaultdict(Counter)
+              for line in dis.splitlines():
+                  loc = re.match(r"^\s*0x([0-9a-fA-F]+)\s+(\w+)\s+(.*)",line)
+                  if not loc:
+                      continue
+                  func = rows.get(int(loc[1],16))
+                  if not func or not focus.fullmatch(methods.get(func,"")):
+                      continue
+                  op = loc[2]
+                  if op in ("sub","subs","ucvtf","scvtf","fdiv","fsub","fmul","udiv","sdiv","fcvtzu"):
+                      ops[func][op] += 1
+                  for word in re.findall(r"[A-Za-z][A-Za-z0-9_:]{3,90}",loc[3]):
+                      if word in names and metric_names.search(word) and word not in refs[func]:
+                          refs[func].append(word)
+              for func,n in sorted(methods.items()):
+                  if not focus.fullmatch(n):
+                      continue
+                  emit("metric refs "+n, refs[func][:24])
+                  if ops[func]:
+                      emit("operation counts "+n, dict(ops[func]))
+              # Detect the common counter-difference / elapsed time pattern in short statistics setters.
+              # Test only the arithmetic data-flow, not a particular memory layout.
+              chunks = defaultdict(list)
+              for line in asm.splitlines():
+                  m = re.match(r"^([0-9a-fA-F]{8,16})\s+(?:[0-9a-fA-F]{8}\s+)?([a-z0-9.]+)\s+(.*)",line)
+                  if not m:
+                      continue
+                  fn = rows.get(int(m[1],16))
+                  if not fn or not methods.get(fn,"").startswith("SMSystemStatistics.set") or not focus.fullmatch(methods[fn]):
+                      continue
+                  chunks[fn].append((m[2],m[3].split(";")[0].strip()))
+              for fn,chunk in chunks.items():
+                  seen={}
+                  facts=set()
+                  for op,args in chunk:
+                      regs=re.findall(r"\b(?:[xwsd]\d+|xzr|wzr)\b",args)
+                      if not regs:
+                          continue
+                      dest=regs[0]
+                      if op in ("ldr","ldur","ldrsw","ldp"):
+                          seen[dest]="loaded"
+                          if op=="ldp" and len(regs)>1:
+                              seen[regs[1]]="loaded"
+                      elif op in ("sub","subs") and len(regs)==3 and regs[1]=="x2" and seen.get(regs[2])=="loaded":
+                          seen[dest]="delta"
+                          facts.add("argument minus loaded count")
+                      elif op in ("ucvtf","scvtf") and len(regs)>1 and seen.get(regs[1])=="delta":
+                          seen[dest]="converted"
+                          facts.add("converted delta")
+                      elif op=="fdiv" and len(regs)>2 and seen.get(regs[1])=="converted":
+                          seen[dest]="rate"
+                          facts.add("divided delta")
+                      elif op in ("str","stur") and seen.get(dest)=="rate":
+                          facts.add("stored ratio")
+                      elif op not in ("str","stur","stp","cmp","tst","cbz","cbnz","fcmp","ret"):
+                          seen.pop(dest,None)
+                  emit("linear arithmetic hints "+methods[fn],sorted(facts))
+
           emit("macOS",run("sw_vers","-productVersion")+" "+run("sw_vers","-buildVersion"))
           emit("app", [info.get(key) for key in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "NSPrincipalClass","NSMainNibFile","NSMainStoryboardFile")])
           run("/usr/bin/codesign", "--verify", "--strict", root, required=True)
